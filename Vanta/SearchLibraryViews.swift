@@ -19,7 +19,7 @@ struct SearchView: View {
                                detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
                     Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
                 }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-                case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").listRowBackground(Color.clear) }
+                case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").emptyRow() }
                     else { ForEach(results) { row($0) } }
                 default: idle
                 }
@@ -63,7 +63,7 @@ struct SearchView: View {
 
     @ViewBuilder private var idle: some View {
         if recents.isEmpty {
-            EmptyState(symbol: "magnifyingglass", title: "무엇을 볼까요?", detail: "영상이나 채널 이름을 검색하거나\n유튜브 링크를 붙여넣어 바로 재생하세요.").listRowBackground(Color.clear).listRowSeparator(.hidden)
+            EmptyState(symbol: "magnifyingglass", title: "무엇을 볼까요?", detail: "영상이나 채널 이름을 검색하거나\n유튜브 링크를 붙여넣어 바로 재생하세요.").emptyRow()
         } else {
             Section {
                 ForEach(recents, id: \.self) { q in
@@ -160,7 +160,7 @@ struct SavedView: View {
     @EnvironmentObject var lib: LibraryStore
     var body: some View {
         List {
-            if lib.saved.isEmpty { EmptyState(symbol: "bookmark", title: "저장한 영상이 없어요", detail: "영상을 길게 누르거나 플레이어의 저장 버튼을 눌러 보세요.").listRowBackground(Color.clear) }
+            if lib.saved.isEmpty { EmptyState(symbol: "bookmark", title: "저장한 영상이 없어요", detail: "영상을 길게 누르거나 플레이어의 저장 버튼을 눌러 보세요.").emptyRow() }
             ForEach(lib.saved) { VideoRow(video: $0, list: lib.saved).listRowSeparator(.hidden) }
                 .onDelete { o in o.map { lib.saved[$0] }.forEach { lib.toggleSaved($0) } }
         }
@@ -172,7 +172,7 @@ struct HistoryView: View {
     @EnvironmentObject var lib: LibraryStore
     var body: some View {
         List {
-            if lib.history.isEmpty { EmptyState(symbol: "clock", title: "시청 기록이 없어요", detail: "본 영상이 여기에 쌓여요.").listRowBackground(Color.clear) }
+            if lib.history.isEmpty { EmptyState(symbol: "clock", title: "시청 기록이 없어요", detail: "본 영상이 여기에 쌓여요.").emptyRow() }
             ForEach(lib.history) { e in VideoRow(video: e.video, list: lib.history.map(\.video)).listRowSeparator(.hidden) }
         }
         .listStyle(.plain).navigationTitle("시청 기록").contentMargins(.bottom, 76, for: .scrollContent)
@@ -184,7 +184,7 @@ struct SubsView: View {
     @EnvironmentObject var lib: LibraryStore
     var body: some View {
         List {
-            if lib.subs.isEmpty { EmptyState(symbol: "person.2", title: "구독한 채널이 없어요", detail: "검색에서 채널을 구독하거나 구독 목록을 가져오세요.").listRowBackground(Color.clear) }
+            if lib.subs.isEmpty { EmptyState(symbol: "person.2", title: "구독한 채널이 없어요", detail: "검색에서 채널을 구독하거나 구독 목록을 가져오세요.").emptyRow() }
             ForEach(lib.subs) { c in
                 NavigationLink { ChannelView(channel: c) } label: {
                     HStack(spacing: 12) { Avatar(name: c.name, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).lineLimit(1) }
@@ -209,7 +209,7 @@ struct PlaylistView: View {
         if let p = playlist {
             let editable = p.remote != true
             List {
-                if p.videos.isEmpty { EmptyState(symbol: "text.badge.plus", title: "비어 있어요", detail: "영상을 길게 눌러 '재생목록에 추가'를 선택하세요.").listRowBackground(Color.clear) }
+                if p.videos.isEmpty { EmptyState(symbol: "text.badge.plus", title: "비어 있어요", detail: "영상을 길게 눌러 '재생목록에 추가'를 선택하세요.").emptyRow() }
                 else {
                     HStack(spacing: 12) {
                         Button { player.play(p.videos[0], in: p.videos); player.expanded = true } label: { Label("재생", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Brand.accent)

@@ -170,6 +170,11 @@ struct EmptyState: View {
     }
 }
 
+extension View {
+    /// An empty-state message inside a List: centered, no separators, no row background.
+    func emptyRow() -> some View { listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets()) }
+}
+
 struct SectionTitle: View {
     let text: String
     var body: some View { Text(text).font(Pro.extrabold.font(22, relativeTo: .title2)).frame(maxWidth: .infinity, alignment: .leading) }
