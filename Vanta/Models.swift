@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 struct Video: Codable, Identifiable, Hashable {
-    let id: String
+    var id: String
     var title: String
     var channelName: String
     var channelID: String?
