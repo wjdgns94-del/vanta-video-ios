@@ -18,7 +18,7 @@ struct PlayerLayer: View {
             let landscape = W > H && W < 1000 // iPad keeps the portrait-style page at any rotation
             let full = player.expanded
             let vw: CGFloat = full ? W : 104
-            let portraitH: CGFloat = W * 9 / 16
+            let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
             let fullH: CGFloat = landscape ? H : portraitH
             let vh: CGFloat = full ? fullH : 58.5
             let vx: CGFloat = full ? 0 : 12 + safe.leading
@@ -29,10 +29,15 @@ struct PlayerLayer: View {
                 if full {
                     Color.black.ignoresSafeArea()
                     if !landscape {
-                        details.padding(.top, safe.top + W * 9 / 16)
+                        details.padding(.top, safe.top + portraitH)
                     }
                 }
                 if player.current != nil {
+                    if !full { // mini player: a card behind video + title so the text never sits on the page content
+                        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.regularMaterial)
+                            .frame(width: W - 12 - safe.leading - safe.trailing, height: vh + 12)
+                            .offset(x: 6 + safe.leading, y: vy - 6).allowsHitTesting(false)
+                    }
                     ZStack {
                         VideoSurface(webView: player.activeView)
                         #if DEBUG

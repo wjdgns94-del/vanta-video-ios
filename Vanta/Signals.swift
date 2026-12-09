@@ -23,7 +23,7 @@ enum Signals {
 
     static func send(_ kind: String, stage: String = "app", code: Int? = nil, videoID: String? = nil, detail: [String: String] = [:]) {
         // Same kind + video + code is reported once per window so a broken page does not flood the line.
-        let key = "\(kind)|\(videoID ?? "")|\(code ?? 0)"
+        let key = "\(kind)|\(stage)|\(videoID ?? "")|\(code ?? 0)"
         var last = UserDefaults.standard.dictionary(forKey: lastKey) as? [String: Double] ?? [:]
         let now = Date().timeIntervalSince1970
         if let t = last[key] ?? last[kind], now - t < (quiet[kind] ?? 1800) { return }

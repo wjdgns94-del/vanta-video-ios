@@ -68,6 +68,7 @@ final class PlayerStore: ObservableObject {
         Signals.flush()
     }
     private var lastDiag: [String: String] = [:]
+    private var watchCode = 0 // why the watch page failed; kept so the final message names the real cause (e.g. YouTube's robot check)
     private var leavingWatch = false // a watch-page failure is being recorded; further failures of the same page are ignored
 
     #if DEBUG
@@ -146,7 +147,7 @@ final class PlayerStore: ObservableObject {
         watchdog?.cancel(); stopEngines()
         current = v
         position = 0; duration = 0; isLoading = true; isPlaying = false; adActive = false; failure = nil
-        thumb = nil; mutedTicks = 0; rateApplied = false; path = .watch; lastDiag = [:]; leavingWatch = false
+        thumb = nil; mutedTicks = 0; rateApplied = false; path = .watch; lastDiag = [:]; leavingWatch = false; watchCode = 0
         pendingSeek = library.resumePoint(v.id)
         log("재생 시작: \(v.title.prefix(40))")
         library.started(v)
@@ -197,7 +198,10 @@ final class PlayerStore: ObservableObject {
             yt.snapshot { [weak self] snap in
                 guard let self, self.current == v, self.path == .watch else { return }
                 if !snap.isEmpty { self.lastDiag = snap }
-                Signals.send("play_fail", stage: stage, code: code, videoID: v.id, detail: self.lastDiag)
+                // The page loaded but shows YouTube's "confirm you're not a bot" wall: that is 151, whatever the watchdog saw.
+                let seen = (code == 152 && snap["text", default: ""].range(of: "not a bot|봇이 아|로봇이 아|unusual traffic", options: [.regularExpression, .caseInsensitive]) != nil) ? 151 : code
+                self.watchCode = seen
+                Signals.send("play_fail", stage: stage, code: seen, videoID: v.id, detail: self.lastDiag)
                 self.yt.stop(); self.path = .embed; self.position = 0; self.isLoading = true; self.isPlaying = false
                 self.embed.load(videoID: v.id, start: self.pendingSeek ?? 0)
                 Signals.send("embed_fallback", stage: "embed", videoID: v.id)
@@ -210,7 +214,7 @@ final class PlayerStore: ObservableObject {
         Signals.send("play_fail", stage: stage, code: code, videoID: v.id, detail: [:])
         embed.stop(); yt.stop()
         path = .failed; isLoading = false; isPlaying = false
-        failure = Self.reason(code)
+        failure = Self.reason(watchCode == 151 ? 151 : code)
         Signals.send("play_gave_up", stage: "embed", code: code, videoID: v.id)
         updateNowPlaying()
     }
