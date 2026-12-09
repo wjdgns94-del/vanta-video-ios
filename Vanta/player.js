@@ -14,10 +14,10 @@
   var s = document.createElement('style');
   // A position:fixed video is sized against the nearest ancestor that has a transform/filter/contain, not the screen: YouTube's player
   // wrappers have those (the video came out about 58% high). Switch them off everywhere; nothing else on the page is shown anyway.
-  s.textContent = 'html,body,body *{visibility:hidden!important;transform:none!important;filter:none!important;contain:none!important;perspective:none!important;will-change:auto!important;translate:none!important;scale:none!important}' +
+  s.textContent = 'html,body,body *{visibility:hidden!important;transform:none!important;filter:none!important;contain:none!important;perspective:none!important;will-change:auto!important;translate:none!important;scale:none!important;overflow:visible!important;clip-path:none!important;clip:auto!important;mask:none!important;border-radius:0!important}' +
     'html,body{background:#000!important;overflow:hidden!important}' +
     'video{visibility:visible!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;' +
-    'object-fit:contain!important;background:#000!important;z-index:2147483647!important}';
+    'object-fit:contain!important;object-view-box:none!important;aspect-ratio:auto!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;background:#000!important;z-index:2147483647!important}';
   // At document start there is no <html> yet (Afterglow's copy of this line threw here and killed the whole script).
   function addStyle() { var r = document.head || document.documentElement; if (r && !s.parentNode) r.appendChild(s); return !!s.parentNode; }
   if (!addStyle()) { var mo = new MutationObserver(function () { if (addStyle()) mo.disconnect(); }); mo.observe(document, { childList: true, subtree: true }); }
@@ -41,18 +41,19 @@
     if (p) [p].concat([].slice.call(p.querySelectorAll('[class*="ad"],[class*="Ad"]')).slice(0, 40)).forEach(function (n) {
       String(n.className).split(/\s+/).forEach(function (c) { if (/ad/i.test(c)) cls[c] = 1; });
     });
-    var v = vid(), box = '', fit = '', pos = '', anc = '';
+    var v = vid(), box = '', fit = '', pos = '', anc = '', clipped = '';
     if (v) {
       var r = v.getBoundingClientRect(), cs = getComputedStyle(v);
       box = Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top) + ' view ' + innerWidth + 'x' + innerHeight;
-      fit = cs.objectFit; pos = cs.position;
+      fit = cs.objectFit; pos = cs.position; box += ' src ' + v.videoWidth + 'x' + v.videoHeight + ' attr ' + String(v.getAttribute('style')).slice(0, 60);
+      for (var q = v.parentElement; q; q = q.parentElement) { var o = getComputedStyle(q); if (o.overflow !== 'visible' || o.clipPath !== 'none') { clipped += q.tagName + '.' + String(q.className).slice(0, 20) + '[' + o.overflow + '] '; } }
       for (var a = v.parentElement; a; a = a.parentElement) { // first ancestor that would re-base position:fixed
         var c = getComputedStyle(a);
         if (c.transform !== 'none' || c.filter !== 'none' || c.contain !== 'none' || c.perspective !== 'none' || c.willChange !== 'auto') { anc = a.tagName + '.' + String(a.className).slice(0, 30); break; }
       }
     }
     return {
-      videoBox: box, objectFit: fit, position: pos, rebasedBy: anc,
+      videoBox: box, objectFit: fit, position: pos, rebasedBy: anc, clippedBy: clipped.slice(0, 120),
       rev: REV, url: location.pathname, title: (document.title || '').slice(0, 40),
       text: pageText().slice(0, 120),
       video: !!v, ready: v ? v.readyState : -1, adClasses: Object.keys(cls).slice(0, 14).join(' '),
