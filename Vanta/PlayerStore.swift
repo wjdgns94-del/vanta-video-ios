@@ -67,6 +67,12 @@ final class PlayerStore: ObservableObject {
         setupRemote()
         Signals.flush()
     }
+    /// Simulator evidence only: what the watch page's video looks like (size, object-fit, what re-bases position:fixed), written to signals.jsonl.
+    func debugVideoSnapshot() {
+        #if DEBUG
+        yt.snapshot { Signals.send("debug_video_snap", stage: "watch", detail: $0) }
+        #endif
+    }
     private static var forceEmbed: Bool {
         #if DEBUG
         UserDefaults.standard.bool(forKey: "vanta.forceEmbed")

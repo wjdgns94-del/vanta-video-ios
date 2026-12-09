@@ -37,6 +37,7 @@ struct RootView: View {
                 let id = UserDefaults.standard.string(forKey: "vanta.video") ?? ""
                 let pick = isVideoID(id) ? Video(id: id, title: "재생 시험", channelName: "") : v
                 player.play(pick, in: [pick]); player.expanded = true
+                try? await Task.sleep(nanoseconds: 25_000_000_000); player.debugVideoSnapshot()
             }
             else if mode == 6 { player.demoPlayer(v, list: player.library.feed, mode: 2); player.expanded = false } // mini player over the tab bar
             else { player.demoPlayer(v, list: player.library.feed, mode: mode) }

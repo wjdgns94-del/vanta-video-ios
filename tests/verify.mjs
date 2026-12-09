@@ -76,6 +76,8 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(swift.split(/\r?\n/).filter(l => /borderedProminent/.test(l) && /Brand\.accent/.test(l)).every(l => /foregroundStyle\(\.black\)/.test(l)), 'accent-coloured buttons use black text (white is 2.5:1)');
   ok(/Button \{ player\.retry\(\) \} label: \{ Text\("다시 시도"\)\.frame\(minWidth: 72, minHeight: 44\)/.test(src['PlayerViews.swift']), 'failure buttons carry the 44pt height inside the label (a frame outside a Button does not enlarge the hit area)');
   ok(/reduceMotion \? nil : \.spring/.test(src['PlayerViews.swift']) && /withAnimation\(reduceMotion \? nil : \.snappy\)/.test(src['PlayerViews.swift']), 'player open/close and drag-back follow Reduce Motion');
+  ok(/transform:none!important/.test(js) && /contain:none!important/.test(js), 'player.js neutralises ancestor transform/contain so the fixed video fills the screen');
+  ok(!/absoluteString\.hasPrefix\(Self\.origin\)/.test(e) && /cc_load_policy:0/.test(e), 'embed: origin compared by host, captions not forced on');
   ok(/Close|닫기/.test(src['PlayerViews.swift']) && /failureView/.test(src['PlayerViews.swift']) && !/점검 신호를 남겼어요/.test(src['PlayerViews.swift']), 'failure screen has close + small buttons, no internal wording');
 }
 process.exit(fail ? 1 : 0);

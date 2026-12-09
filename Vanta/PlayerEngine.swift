@@ -204,7 +204,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         window.vanta={play:function(){pl&&pl.playVideo()},pause:function(){pl&&pl.pauseVideo()},seek:function(t){pl&&pl.seekTo(t,true)},rate:function(r){pl&&pl.setPlaybackRate(r)}};
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';tag.onerror=function(){post({e:'error',v:150})};document.head.appendChild(tag);
         window.onYouTubeIframeAPIReady=function(){pl=new YT.Player('p',{width:'100%',height:'100%',videoId:'\(id)',
-          playerVars:{playsinline:1,autoplay:1,controls:0,rel:0,fs:0,disablekb:1,iv_load_policy:3,start:\(Int(start)),origin:'\(Self.origin)'},
+          playerVars:{playsinline:1,autoplay:1,controls:0,cc_load_policy:0,rel:0,fs:0,disablekb:1,iv_load_policy:3,start:\(Int(start)),origin:'\(Self.origin)'},
           events:{onReady:function(e){e.target.unMute();e.target.playVideo()},
                   onStateChange:function(e){var s=e.data;post({e:'state',v:(s===-1||s===5)?3:s})},
                   onError:function(e){post({e:'yterror',v:e.data})}}})};
@@ -235,7 +235,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = a.request.url else { decisionHandler(.cancel); return }
         let host = url.host?.lowercased() ?? ""
-        let ok = url.scheme == "about" || (url.scheme == "https" && (Self.isYouTubeHost(host) || (a.navigationType == .other && a.targetFrame?.isMainFrame == true && url.absoluteString.hasPrefix(Self.origin))))
+        let ok = url.scheme == "about" || (url.scheme == "https" && (Self.isYouTubeHost(host) || (a.navigationType == .other && a.targetFrame?.isMainFrame == true && host == URL(string: Self.origin)?.host)))
         decisionHandler(ok && a.navigationType != .linkActivated ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { onError?(153) }
