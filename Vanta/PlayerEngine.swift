@@ -79,20 +79,30 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         gotHello = false
         webView.load(URLRequest(url: URL(string: "https://m.youtube.com/watch?v=\(id)")!))
     }
-    private func run(_ js: String) { webView.evaluateJavaScript(js, in: nil, in: Self.world, completionHandler: nil) }
-    func play() { run("window.vanta&&vanta.play()") }
-    func pause() { run("window.vanta&&vanta.pause()") }
+    // Commands reach player.js (isolated world) as window messages: the in-world evaluateJavaScript overload comes from the Swift WebKit overlay,
+    // which iOS runtimes before 26 do not have (the app then fails to launch with "libswiftWebKit.dylib not loaded").
+    // A page script can post the same message, but all it can do is play/pause/seek the video it already controls; it never gets the app channel.
+    private func run(_ cmd: String, _ arg: Double? = nil) {
+        let a = arg.map { $0.isFinite ? ",a:\($0)" : "" } ?? ""
+        webView.evaluateJavaScript("window.postMessage({__vantaCmd:'\(cmd)'\(a)},'*')")
+    }
+    func play() { run("play") }
+    func pause() { run("pause") }
     func stop() { pendingID = nil; webView.load(URLRequest(url: URL(string: "about:blank")!)) }
     func seek(_ s: Double) {
         guard s.isFinite, s >= 0 else { return }
-        run("window.vanta&&vanta.seek(\(s))")
+        run("seek", s)
     }
-    func setRate(_ r: Double) { run("window.vanta&&vanta.rate(\(r))") }
-    func pip() { run("window.vanta&&vanta.pip()") }
-    /// What the page looks like right now (title, first words, ad classes), for the failure signal. Always calls back, with [:] if the script is not there.
+    func setRate(_ r: Double) { run("rate", r) }
+    func pip() { run("pip") }
+    /// What the page looks like right now (title, first words, ad classes), for the failure signal. Always calls back (empty after 1.5 s if the script is not there).
+    private var snapDone: (([String: String]) -> Void)?
     func snapshot(_ done: @escaping ([String: String]) -> Void) {
-        webView.evaluateJavaScript("window.vanta?vanta.snap():null", in: nil, in: Self.world) { r in
-            if case .success(let v) = r { done(Self.strings(v)) } else { done([:]) }
+        snapDone = done
+        run("snap")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if let d = self?.snapDone { self?.snapDone = nil; d([:]) }
         }
     }
 
@@ -110,6 +120,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         }
         case "sig": if let k = b["k"] as? String { onSignal?(k, Self.strings(b["d"])) }
         case "diag": onDiag?(Self.strings(b["v"]))
+        case "snap": if let d = snapDone { snapDone = nil; d(Self.strings(b["v"])) }
         default: break
         }
     }

@@ -66,6 +66,20 @@
     if (id) post({ e: 'meta', c: id, a: (n && (n.getAttribute('content') || n.textContent)) || '', t: (t && t.getAttribute('content')) || '' });
     return !!id;
   }
+  // Commands from the app arrive as window messages (see PlayerEngine.swift).
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== window || !d || typeof d.__vantaCmd !== 'string') return;
+    var a = d.a, n = typeof a === 'number' && isFinite(a);
+    switch (d.__vantaCmd) {
+      case 'play': window.vanta.play(); break;
+      case 'pause': window.vanta.pause(); break;
+      case 'seek': if (n && a >= 0) window.vanta.seek(a); break;
+      case 'rate': if (n && a >= 0.25 && a <= 4) window.vanta.rate(a); break;
+      case 'pip': window.vanta.pip(); break;
+      case 'snap': post({ e: 'snap', v: snap() }); break;
+    }
+  });
   post({ e: 'hello', v: REV });
   var metaTries = 0;
   function state(x) { if (x !== lastS) { lastS = x; post({ e: 'state', v: x }); } }

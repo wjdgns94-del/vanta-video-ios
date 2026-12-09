@@ -62,6 +62,7 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(/WKContentWorld\.world/.test(e) && /contentWorld: Self\.world, name: "yt"/.test(e) && !/\.add\(WeakHandler\(self\), name: "yt"\)/.test(e), 'the "yt" channel and player.js live in an isolated content world, not the page world');
   ok(!/targetFrame\?\.isMainFrame \?\? true/.test(e) && /url\.scheme == "https"/.test(e), 'navigation rules apply to sub-frames too, https only');
   ok(/frameInfo\.isMainFrame/.test(e), 'messages from sub-frames are dropped');
+  ok(!/evaluateJavaScript\([^)]*in: nil, in:/.test(e) && !/callAsyncJavaScript/.test(e), 'no Swift-WebKit-overlay calls (libswiftWebKit.dylib is missing on iOS < 26 and the app would not launch)');
   ok(!/ytInitialPlayerResponse|__vanta\s*=\s*1.*page/.test(js), 'player.js does not read page-world globals (isolated world cannot)');
   ok(/isVideoID\(v\.id\)/.test(src['Services.swift']) && /isVideoID\(id\)/.test(src['Account.swift']) && !/youtu\.be[^\n]*\)!/.test(src['Models.swift']), 'video ids are checked before use; shareURL has no force unwrap');
   ok(/vanta\.installed/.test(src['Account.swift']), 'Keychain token is dropped on a fresh install');

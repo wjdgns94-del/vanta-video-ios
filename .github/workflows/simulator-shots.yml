@@ -37,6 +37,10 @@ jobs:
           name: vanta-build-log
           path: build.log
           retention-days: 7
+      - name: Check the app does not need the Swift WebKit overlay (absent before iOS 26)
+        run: |
+          otool -L build/Build/Products/Debug-iphonesimulator/Vanta.app/Vanta.debug.dylib | tee otool.txt
+          if grep "libswiftWebKit" otool.txt | grep -v weak; then echo "::error::app links libswiftWebKit strongly"; exit 1; fi
       - name: Check bundled fonts
         run: |
           ls -l build/Build/Products/Debug-iphonesimulator/Vanta.app/*.otf
