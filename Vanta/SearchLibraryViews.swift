@@ -212,7 +212,7 @@ struct PlaylistView: View {
                 if p.videos.isEmpty { EmptyState(symbol: "text.badge.plus", title: "비어 있어요", detail: "영상을 길게 눌러 '재생목록에 추가'를 선택하세요.").emptyRow() }
                 else {
                     HStack(spacing: 12) {
-                        Button { player.play(p.videos[0], in: p.videos); player.expanded = true } label: { Label("재생", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Brand.accent)
+                        Button { player.play(p.videos[0], in: p.videos); player.expanded = true } label: { Label("재생", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Brand.accent).foregroundStyle(.black)
                         Button { let s = p.videos.shuffled(); player.play(s[0], in: s); player.expanded = true } label: { Label("임의 재생", systemImage: "shuffle").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     }
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)

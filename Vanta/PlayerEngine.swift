@@ -106,8 +106,10 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         }
     }
 
+    static func isYouTubeHost(_ h: String) -> Bool { let h = h.lowercased(); return h == "youtube.com" || h.hasSuffix(".youtube.com") }
+
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard m.frameInfo.isMainFrame, m.frameInfo.securityOrigin.host.hasSuffix("youtube.com") || m.frameInfo.securityOrigin.host.isEmpty,
+        guard m.frameInfo.isMainFrame, Self.isYouTubeHost(m.frameInfo.securityOrigin.host) || m.frameInfo.securityOrigin.host.isEmpty,
               let b = m.body as? [String: Any], let e = b["e"] as? String else { return }
         switch e {
         case "hello": gotHello = true
@@ -138,10 +140,10 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     }
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
-        guard w.url?.host?.hasSuffix("youtube.com") == true else { return }
+        guard Self.isYouTubeHost(w.url?.host ?? "") else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
-            guard let self, self.webView.url?.host?.hasSuffix("youtube.com") == true, !self.gotHello else { return }
+            guard let self, Self.isYouTubeHost(self.webView.url?.host ?? ""), !self.gotHello else { return }
             self.onSignal?("script_not_injected", ["url": self.webView.url?.path ?? ""])
         }
     }
@@ -187,9 +189,13 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         webView.isOpaque = false; webView.backgroundColor = .black; webView.scrollView.backgroundColor = .black
     }
 
+    /// The page that hosts the official player. YouTube asks API clients for a real referrer that names the app: the app's own bundle id, not youtube.com.
+    static let origin = "https://" + (Bundle.main.bundleIdentifier ?? "app.vantaplayer.client").lowercased()
+    static func isYouTubeHost(_ h: String) -> Bool { let h = h.lowercased(); return h == "youtube.com" || h.hasSuffix(".youtube.com") }
+
     func load(videoID id: String, start: Double) {
         let r = NSRange(id.startIndex..., in: id)
-        guard PlayerEngine.idPattern.firstMatch(in: id, range: r) != nil else { onError?(2); return }
+        guard PlayerEngine.idPattern.firstMatch(in: id, range: r) != nil else { onError?(1002); return }
         let html = """
         <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>html,body,#p{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style><body><div id=p></div>
         <script>
@@ -198,14 +204,14 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         window.vanta={play:function(){pl&&pl.playVideo()},pause:function(){pl&&pl.pauseVideo()},seek:function(t){pl&&pl.seekTo(t,true)},rate:function(r){pl&&pl.setPlaybackRate(r)}};
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';tag.onerror=function(){post({e:'error',v:150})};document.head.appendChild(tag);
         window.onYouTubeIframeAPIReady=function(){pl=new YT.Player('p',{width:'100%',height:'100%',videoId:'\(id)',
-          playerVars:{playsinline:1,autoplay:1,controls:0,rel:0,fs:0,disablekb:1,iv_load_policy:3,start:\(Int(start)),origin:'https://www.youtube.com'},
+          playerVars:{playsinline:1,autoplay:1,controls:0,rel:0,fs:0,disablekb:1,iv_load_policy:3,start:\(Int(start)),origin:'\(Self.origin)'},
           events:{onReady:function(e){e.target.unMute();e.target.playVideo()},
                   onStateChange:function(e){var s=e.data;post({e:'state',v:(s===-1||s===5)?3:s})},
-                  onError:function(e){post({e:'error',v:e.data})}}})};
+                  onError:function(e){post({e:'yterror',v:e.data})}}})};
         setInterval(function(){if(pl&&pl.getCurrentTime&&pl.isMuted){if(pl.isMuted()&&pl.getPlayerState()===1)pl.unMute();post({e:'tick',t:pl.getCurrentTime(),d:pl.getDuration(),m:pl.isMuted()})}},400);
         </script>
         """
-        webView.loadHTMLString(html, baseURL: URL(string: "https://www.youtube.com"))
+        webView.loadHTMLString(html, baseURL: URL(string: Self.origin))
     }
     func play() { webView.evaluateJavaScript("window.vanta&&vanta.play()") }
     func pause() { webView.evaluateJavaScript("window.vanta&&vanta.pause()") }
@@ -221,6 +227,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         switch e {
         case "state": if let v = b["v"] as? Int { onState?(v) }
         case "error": if let v = b["v"] as? Int { onError?(v) }
+        case "yterror": if let v = b["v"] as? Int { onError?(1000 + v) } // YouTube's own player errors (2, 5, 100, 101, 150, 152...) live in the 1000s, apart from the app's 150-154
         case "tick": if let t = b["t"] as? Double, let d = b["d"] as? Double { onTick?(t, d, b["m"] as? Bool ?? false) }
         default: break
         }
@@ -228,7 +235,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = a.request.url else { decisionHandler(.cancel); return }
         let host = url.host?.lowercased() ?? ""
-        let ok = url.scheme == "about" || (url.scheme == "https" && (host == "youtube.com" || host.hasSuffix(".youtube.com")))
+        let ok = url.scheme == "about" || (url.scheme == "https" && (Self.isYouTubeHost(host) || (a.navigationType == .other && a.targetFrame?.isMainFrame == true && url.absoluteString.hasPrefix(Self.origin))))
         decisionHandler(ok && a.navigationType != .linkActivated ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { onError?(153) }

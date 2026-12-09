@@ -67,6 +67,13 @@ final class PlayerStore: ObservableObject {
         setupRemote()
         Signals.flush()
     }
+    private static var forceEmbed: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "vanta.forceEmbed")
+        #else
+        false
+        #endif
+    }
     private var lastDiag: [String: String] = [:]
     private var watchCode = 0 // why the watch page failed; kept so the final message names the real cause (e.g. YouTube's robot check)
     private var leavingWatch = false // a watch-page failure is being recorded; further failures of the same page are ignored
@@ -156,8 +163,8 @@ final class PlayerStore: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { log("오디오 세션 오류: \(error.localizedDescription)") }
         updateNowPlaying()
-        yt.load(videoID: v.id)
-        arm(v, seconds: 15)
+        if Self.forceEmbed { path = .embed; embed.load(videoID: v.id, start: pendingSeek ?? 0); arm(v, seconds: 12) } // simulator check of the official-player path only
+        else { yt.load(videoID: v.id); arm(v, seconds: 15) }
         Task { [weak self] in await self?.loadThumb(v) }
     }
 
@@ -181,6 +188,9 @@ final class PlayerStore: ObservableObject {
         case 153: return "재생 엔진이 멈췄어요."
         case 154: return "소리가 꺼진 채로 재생돼요."
         case 100, 101: return "이 영상은 앱 재생이 막혀 있어요."
+        case 1100: return "이 영상은 삭제됐거나 비공개예요."
+        case 1101, 1150, 1152, 1153: return "이 영상은 공식 재생기에서도 재생이 막혀 있어요."
+        case 1002, 1005: return "유튜브 재생기가 영상을 열지 못했어요."
         default: return "이 영상은 재생할 수 없어요."
         }
     }

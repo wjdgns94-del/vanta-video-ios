@@ -71,6 +71,11 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   for (const f of readdirSync('.github/workflows')) for (const m of readFileSync('.github/workflows/' + f, 'utf8').matchAll(/uses:\s*(\S+)@(\S+)/g)) ok(/^[0-9a-f]{40}$/.test(m[2]), `${f}: ${m[1]} is pinned to a commit`);
   const tf = readFileSync('.github/workflows/testflight.yml', 'utf8');
   ok(tf.indexOf('setup-xcode') < tf.indexOf('Install App Store Connect API key'), 'testflight: third-party actions run before the private key is written to disk');
+  ok(!/hasSuffix\("youtube\.com"\)/.test(e), 'host checks use "youtube.com" or ".youtube.com", never a bare suffix');
+  ok(/yterror/.test(e) && /1000 \+ v/.test(e) && !/origin:'https:\/\/www\.youtube\.com'/.test(e) && /bundleIdentifier/.test(e), "embed: YouTube's own error codes are kept apart from the app's 150-154; the embedder origin is the app's, not youtube.com");
+  ok(swift.split(/\r?\n/).filter(l => /borderedProminent/.test(l) && /Brand\.accent/.test(l)).every(l => /foregroundStyle\(\.black\)/.test(l)), 'accent-coloured buttons use black text (white is 2.5:1)');
+  ok(/Button \{ player\.retry\(\) \} label: \{ Text\("다시 시도"\)\.frame\(minWidth: 72, minHeight: 44\)/.test(src['PlayerViews.swift']), 'failure buttons carry the 44pt height inside the label (a frame outside a Button does not enlarge the hit area)');
+  ok(/reduceMotion \? nil : \.spring/.test(src['PlayerViews.swift']) && /withAnimation\(reduceMotion \? nil : \.snappy\)/.test(src['PlayerViews.swift']), 'player open/close and drag-back follow Reduce Motion');
   ok(/Close|닫기/.test(src['PlayerViews.swift']) && /failureView/.test(src['PlayerViews.swift']) && !/점검 신호를 남겼어요/.test(src['PlayerViews.swift']), 'failure screen has close + small buttons, no internal wording');
 }
 process.exit(fail ? 1 : 0);

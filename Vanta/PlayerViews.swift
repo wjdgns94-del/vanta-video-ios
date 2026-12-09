@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The player lives above the tabs. One web view moves between three places: the full player, the landscape full screen, and the mini bar.
 struct PlayerLayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @EnvironmentObject var account: AccountStore
@@ -52,7 +53,7 @@ struct PlayerLayer: View {
                     .offset(x: vx, y: vy + (full ? max(0, drag) : 0))
                     .gesture(DragGesture().onChanged { drag = $0.translation.height }.onEnded { v in
                         if v.translation.height > 90 { player.expanded = false }
-                        withAnimation(.snappy) { drag = 0 }
+                        withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
                     }, including: full ? .all : .none)
                     .onTapGesture { if full { toggleControls() } else { player.expanded = true } }
                     if !full { miniBar(x: vx + vw + 12, y: vy, h: vh, W: W) }
@@ -60,7 +61,7 @@ struct PlayerLayer: View {
             }
             .frame(width: W, height: H, alignment: .topLeading)
             .offset(x: -safe.leading, y: -safe.top)
-            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: player.expanded)
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: player.expanded)
             .allowsHitTesting(player.current != nil)
         }
         .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
@@ -82,9 +83,16 @@ struct PlayerLayer: View {
     private func adCover(small: Bool) -> some View {
         ZStack {
             Color.black
-            VStack(spacing: small ? 0 : 10) {
-                ProgressView().tint(.white).controlSize(small ? .small : .regular)
-                if !small { Text("광고를 건너뛰는 중…").font(Pro.medium.font(14)).foregroundStyle(.white.opacity(0.75)) }
+            VStack(spacing: small ? 0 : 14) {
+                if small { ProgressView().tint(.white).controlSize(.small) }
+                else {
+                    // the app's own mark (same tile as the opening) instead of a bare spinner
+                    Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(Brand.accent).frame(width: 64, height: 64)
+                        .glassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous)).accessibilityHidden(true)
+                    Text("광고를 건너뛰는 중…").font(Pro.semibold.font(15)).foregroundStyle(.white)
+                    Text("바로 이어서 볼 수 있어요").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.75))
+                    ProgressView().tint(Brand.accent)
+                }
             }
         }
         .transition(.opacity)
@@ -146,8 +154,9 @@ struct PlayerLayer: View {
                 Text(player.failure ?? "재생하지 못했어요").font(Pro.semibold.font(15)).foregroundStyle(.white).multilineTextAlignment(.center)
                 Text("잠시 뒤 다시 시도하거나 다른 영상을 골라 보세요.").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
                 HStack(spacing: 10) {
-                    Button("다시 시도") { player.retry() }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).frame(minHeight: 44)
-                    Button("닫기") { player.close() }.buttonStyle(.bordered).tint(.white).frame(minHeight: 44)
+                    // the height goes inside the label: a frame around a Button does not enlarge what it responds to
+                    Button { player.retry() } label: { Text("다시 시도").frame(minWidth: 72, minHeight: 44) }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                    Button { player.close() } label: { Text("닫기").frame(minWidth: 48, minHeight: 44) }.buttonStyle(.bordered).tint(.white)
                 }
             }.padding(12)
             VStack { HStack { roundButton("chevron.down", label: "작게") { player.expanded = false }; Spacer() }.padding(.horizontal, 12).padding(.top, 8); Spacer() }
@@ -255,6 +264,7 @@ struct AddChip: View {
 
 /// Drag to seek. While dragging, the time under the thumb is what you will get; the player only moves when you let go.
 struct Scrubber: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var player: PlayerStore
     @State private var dragging: Double?
     var body: some View {
@@ -271,7 +281,7 @@ struct Scrubber: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { dragging = min(1, max(0, $0.location.x / g.size.width)) * dur }
                     .onEnded { v in player.seek(to: min(1, max(0, v.location.x / g.size.width)) * dur); dragging = nil })
-                .animation(.snappy(duration: 0.15), value: dragging == nil)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: dragging == nil)
             }
             .frame(height: 40)
             HStack {

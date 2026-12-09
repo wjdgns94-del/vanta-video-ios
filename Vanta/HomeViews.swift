@@ -76,7 +76,7 @@ struct HomeView: View {
             }
             VStack(spacing: 12) {
                 Button { tab = 1 } label: { Label("영상·채널 검색", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).tint(Brand.accent).controlSize(.large)
+                    .buttonStyle(.borderedProminent).tint(Brand.accent).foregroundStyle(.black).controlSize(.large) // black on the accent colour is about 8:1 (white was 2.5:1)
                 ImportSubsButton(title: "구독 목록 가져오기").buttonStyle(.bordered).controlSize(.large)
             }
         }
