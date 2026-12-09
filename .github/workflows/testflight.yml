@@ -170,3 +170,4 @@ jobs:
           [ -n "$SIGNING_KEYCHAIN" ] && security delete-keychain "$SIGNING_KEYCHAIN" || true
           rm -f "$SIGNING_P12_PATH"
           rm -rf "$HOME/.appstoreconnect/private_keys"
+
