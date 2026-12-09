@@ -55,16 +55,16 @@ jobs:
             done
           } 2>&1 | tee shots/runner_probe.txt
       - name: Launch check (does the app stay up? keep its crash log)
+        timeout-minutes: 8
         run: |
           mkdir -p shots
           UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 1[5-9]" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           { plutil -p build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist; ls -la build/Build/Products/Debug-iphonesimulator/Vanta.app; } > shots/bundle_info.txt 2>&1 || true
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app 2>&1 | tee shots/install_out.txt
-          xcrun simctl launch "$UDID" app.vantaplayer.client -vanta.tab 0 2>&1 | tee shots/launch_out.txt || true
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app > shots/install_out.txt 2>&1 || true
+          xcrun simctl launch "$UDID" app.vantaplayer.client -vanta.tab 0 > shots/launch_out.txt 2>&1 || true
+          cat shots/install_out.txt shots/launch_out.txt
           sleep 12
-          xcrun simctl listapps "$UDID" 2>&1 | grep -A12 -i "vantaplayer" > shots/listapps.txt || true
-          xcrun simctl spawn "$UDID" launchctl list > shots/launchctl_all.txt 2>&1 || true
           xcrun simctl spawn "$UDID" launchctl list | grep -i vanta | tee shots/launch_state.txt || true
           cp ~/Library/Logs/DiagnosticReports/Vanta* shots/ 2>/dev/null || true
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Vanta" OR eventMessage CONTAINS "vantaplayer"' | tail -120 > shots/vanta_log.txt || true
