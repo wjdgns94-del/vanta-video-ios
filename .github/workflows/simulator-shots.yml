@@ -72,16 +72,16 @@ jobs:
           xcrun simctl launch --console "$UDID" app.vantaplayer.client -vanta.tab 0 > shots/launch_out.txt 2>&1 &
           LPID=$!
           sleep 14
+          xcrun simctl spawn "$UDID" launchctl list | grep -i vantaplayer | tee shots/launch_state.txt || true
           kill $LPID 2>/dev/null || true
           head -40 shots/launch_out.txt
           sleep 1
-          xcrun simctl spawn "$UDID" launchctl list | grep -i vanta | tee shots/launch_state.txt || true
           cp ~/Library/Logs/DiagnosticReports/Vanta* shots/ 2>/dev/null || true
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Vanta" OR eventMessage CONTAINS "vantaplayer"' | grep -i -E "dyld|Vanta\[|Library not loaded|Symbol not found|crash|fatal" | head -80 > shots/vanta_log.txt || true
           xcrun simctl terminate "$UDID" app.vantaplayer.client || true
           xcrun simctl shutdown "$UDID" || true
           # a crashed app shows no pid in launchctl: stop here so the 20-minute capture is not wasted on a home-screen picture
-          grep -qE '^[0-9]+' shots/launch_state.txt
+          if grep -qiE "exited or crashed|Library not loaded" shots/launch_out.txt || ! grep -qE '^[0-9]+' shots/launch_state.txt; then echo "::error::app is not running after launch"; exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
