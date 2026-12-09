@@ -47,6 +47,7 @@ PASS simulator-shots.yml: actions/checkout is pinned to a commit
 PASS simulator-shots.yml: maxim-lobanov/setup-xcode is pinned to a commit
 PASS simulator-shots.yml: actions/upload-artifact is pinned to a commit
 PASS simulator-shots.yml: actions/upload-artifact is pinned to a commit
+PASS simulator-shots.yml: actions/upload-artifact is pinned to a commit
 PASS testflight.yml: actions/checkout is pinned to a commit
 PASS testflight.yml: maxim-lobanov/setup-xcode is pinned to a commit
 PASS testflight.yml: actions/upload-artifact is pinned to a commit

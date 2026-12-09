@@ -52,7 +52,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 220), configuration: cfg)
         super.init()
         if src == nil { Task { @MainActor [weak self] in self?.onSignal?("script_not_injected", ["why": "player.js missing from bundle"]) } }
-        ucc.add(WeakHandler(self), contentWorld: Self.world, name: "yt")
+        webView.configuration.userContentController.add(WeakHandler(self), contentWorld: Self.world, name: "yt") // the web view works on a copy of cfg, so add to its own controller
         webView.customUserAgent = Self.safariUA
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -62,7 +62,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vanta-ads", encodedContentRuleList: Self.rules) { [weak self] list, err in
             Task { @MainActor in
                 guard let self else { return }
-                if let list { self.ucc.add(list) } else { self.onSignal?("rules_compile_fail", ["err": err?.localizedDescription ?? "nil"]) }
+                if let list { self.webView.configuration.userContentController.add(list) } else { self.onSignal?("rules_compile_fail", ["err": err?.localizedDescription ?? "nil"]) }
                 self.rulesReady = true
                 if let id = self.pendingID { self.pendingID = nil; self.navigate(id) }
             }
@@ -167,8 +167,9 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         // The page script cannot reach the app directly (the player iframe is same-origin with it): it posts a window message, and this
         // forwarder in an isolated world relays only messages that came from the page's own window.
         let relay = "window.addEventListener('message',function(e){if(e.source!==window||!e.data||e.data.__vanta!==1)return;try{webkit.messageHandlers.yt.postMessage(e.data.m)}catch(x){}});"
-        cfg.userContentController.addUserScript(WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
-        cfg.userContentController.add(WeakHandler(self), contentWorld: Self.world, name: "yt")
+        let ucc = webView.configuration.userContentController // the web view works on a copy of cfg: add to its own controller
+        ucc.addUserScript(WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        ucc.add(WeakHandler(self), contentWorld: Self.world, name: "yt")
         webView.navigationDelegate = self
         webView.isUserInteractionEnabled = false
         webView.scrollView.isScrollEnabled = false

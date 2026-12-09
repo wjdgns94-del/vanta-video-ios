@@ -54,6 +54,28 @@ jobs:
               grep -o -i "confirm you.re not a bot\|LOGIN_REQUIRED\|consent.youtube.com\|unusual traffic" page_$id.html | sort | uniq -c
             done
           } 2>&1 | tee shots/runner_probe.txt
+      - name: Launch check (does the app stay up? keep its crash log)
+        run: |
+          mkdir -p shots
+          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 1[5-9]" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+          xcrun simctl launch "$UDID" app.vantaplayer.client -vanta.tab 0 || true
+          sleep 12
+          xcrun simctl spawn "$UDID" launchctl list | grep -i vanta | tee shots/launch_state.txt || true
+          cp ~/Library/Logs/DiagnosticReports/Vanta* shots/ 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Vanta" OR (eventMessage CONTAINS "Vanta" AND messageType >= 16)' | tail -120 > shots/vanta_log.txt || true
+          xcrun simctl terminate "$UDID" app.vantaplayer.client || true
+          xcrun simctl shutdown "$UDID" || true
+          # a crashed app shows no pid in launchctl: stop here so the 20-minute capture is not wasted on a home-screen picture
+          grep -qE '^[0-9]+' shots/launch_state.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: vanta-launch-failure
+          path: |
+            shots/*
+          retention-days: 7
       - name: Capture screens
         run: |
           mkdir -p shots
