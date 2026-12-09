@@ -62,12 +62,18 @@ jobs:
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           { plutil -p build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist; ls -la build/Build/Products/Debug-iphonesimulator/Vanta.app; } > shots/bundle_info.txt 2>&1 || true
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app > shots/install_out.txt 2>&1 || true
-          xcrun simctl launch "$UDID" app.vantaplayer.client -vanta.tab 0 > shots/launch_out.txt 2>&1 || true
-          cat shots/install_out.txt shots/launch_out.txt
-          sleep 12
+          APPDIR=build/Build/Products/Debug-iphonesimulator/Vanta.app
+          { for b in Vanta Vanta.debug.dylib; do echo "== $b"; otool -L $APPDIR/$b; done; } > shots/otool.txt 2>&1 || true
+          # --console keeps the app's stderr, where dyld prints "Library not loaded: ..."
+          xcrun simctl launch --console "$UDID" app.vantaplayer.client -vanta.tab 0 > shots/launch_out.txt 2>&1 &
+          LPID=$!
+          sleep 14
+          kill $LPID 2>/dev/null || true
+          head -40 shots/launch_out.txt
+          sleep 1
           xcrun simctl spawn "$UDID" launchctl list | grep -i vanta | tee shots/launch_state.txt || true
           cp ~/Library/Logs/DiagnosticReports/Vanta* shots/ 2>/dev/null || true
-          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Vanta" OR eventMessage CONTAINS "vantaplayer"' | tail -120 > shots/vanta_log.txt || true
+          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Vanta" OR eventMessage CONTAINS "vantaplayer"' | grep -i -E "dyld|Vanta\[|Library not loaded|Symbol not found|crash|fatal" | head -80 > shots/vanta_log.txt || true
           xcrun simctl terminate "$UDID" app.vantaplayer.client || true
           xcrun simctl shutdown "$UDID" || true
           # a crashed app shows no pid in launchctl: stop here so the 20-minute capture is not wasted on a home-screen picture
