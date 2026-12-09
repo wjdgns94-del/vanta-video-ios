@@ -33,6 +33,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         SignalEndpoint: $(SIGNAL_URL)
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
         UIAppFonts:
           - Pretendard-Medium.otf
           - Pretendard-SemiBold.otf

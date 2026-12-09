@@ -23,10 +23,20 @@ jobs:
           xcodegen generate
       - name: Build for simulator
         run: |
-          set -o pipefail
-          xcodebuild build -project Vanta.xcodeproj -scheme Vanta -configuration Debug \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | tail -n 80
+          set +e
+          xcodebuild build -project Vanta.xcodeproj -scheme Vanta -configuration Debug             -destination "generic/platform=iOS Simulator" -derivedDataPath build             CODE_SIGNING_ALLOWED=NO > build.log 2>&1
+          rc=$?
+          # the compiler's own error lines (the old tail -n 80 cut them off)
+          grep -E "error:|warning: .*(unused|deprecated)" build.log | sort -u | head -80
+          tail -n 5 build.log
+          exit $rc
+      - name: Keep build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vanta-build-log
+          path: build.log
+          retention-days: 7
       - name: Check bundled fonts
         run: |
           ls -l build/Build/Products/Debug-iphonesimulator/Vanta.app/*.otf

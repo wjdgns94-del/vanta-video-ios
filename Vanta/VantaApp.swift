@@ -5,7 +5,7 @@ struct VantaApp: App {
     @StateObject private var player = PlayerStore()
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(player).environmentObject(player.library).preferredColorScheme(.dark)
+            RootView().environmentObject(player).environmentObject(player.library).environmentObject(player.library.account).preferredColorScheme(.dark)
         }
     }
 }

@@ -12,10 +12,14 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var feedFailed = 0 // channels whose feed could not be read in the last refresh
     @Published private(set) var lastRefresh: Date?
+    @Published private(set) var remote: [Playlist] = []   // mirrors of the signed-in Google account's playlists (read-only)
+    @Published private(set) var liked: Set<String> = []   // video ids the account has liked
+    lazy var account = AccountStore(library: self)
 
     init() {
         subs = Self.read("vanta.subs"); saved = Self.read("vanta.saved"); playlists = Self.read("vanta.playlists")
-        history = Self.read("vanta.history"); feed = Self.read("vanta.feed")
+        history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); remote = Self.read("vanta.remote")
+        liked = Set(UserDefaults.standard.stringArray(forKey: "vanta.liked") ?? [])
         lastRefresh = UserDefaults.standard.object(forKey: "vanta.feedAt") as? Date
         #if DEBUG
         if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { Task { await seedDemo() } }
@@ -25,9 +29,39 @@ final class LibraryStore: ObservableObject {
     // MARK: subscriptions + feed
     func isSubscribed(_ id: String?) -> Bool { id != nil && subs.contains { $0.id == id } }
     func toggleSub(_ c: Channel) {
-        if let i = subs.firstIndex(where: { $0.id == c.id }) { subs.remove(at: i); feed.removeAll { $0.channelID == c.id } }
-        else { subs.insert(c, at: 0); Task { await refreshFeed() } }
+        var pushed = c
+        if let i = subs.firstIndex(where: { $0.id == c.id }) { pushed = subs[i]; subs.remove(at: i); feed.removeAll { $0.channelID == c.id }; Task { await account.setSubscribed(pushed, false) } }
+        else { subs.insert(c, at: 0); Task { await refreshFeed() }; Task { await account.setSubscribed(c, true) } }
         Self.write(subs, "vanta.subs"); Self.write(feed, "vanta.feed")
+    }
+    func setSubscriptionID(_ id: String, for channelID: String) {
+        guard let i = subs.firstIndex(where: { $0.id == channelID }) else { return }
+        subs[i].subscriptionID = id; Self.write(subs, "vanta.subs")
+    }
+
+    // MARK: Google account mirror
+    func applyRemote(subs incoming: [Channel], playlists lists: [Playlist], liked ids: Set<String>) {
+        for r in incoming {
+            if let i = subs.firstIndex(where: { $0.id == r.id }) { subs[i].avatar = r.avatar ?? subs[i].avatar; subs[i].subscriptionID = r.subscriptionID }
+            else { subs.append(r) }
+        }
+        var out = lists
+        for i in out.indices { if let old = remote.first(where: { $0.ytID == out[i].ytID }) { out[i].id = old.id } } // keep ids stable so open screens stay valid
+        remote = out; liked = ids
+        Self.write(subs, "vanta.subs"); Self.write(remote, "vanta.remote"); UserDefaults.standard.set(Array(ids), forKey: "vanta.liked")
+        Task { await refreshFeed() }
+    }
+    func clearRemote() {
+        remote = []; liked = []
+        for i in subs.indices { subs[i].subscriptionID = nil }
+        Self.write(subs, "vanta.subs"); Self.write(remote, "vanta.remote"); UserDefaults.standard.removeObject(forKey: "vanta.liked")
+    }
+    func isLiked(_ v: Video) -> Bool { liked.contains(v.id) }
+    func toggleLiked(_ v: Video) {
+        let on = !liked.contains(v.id)
+        if on { liked.insert(v.id) } else { liked.remove(v.id) }
+        UserDefaults.standard.set(Array(liked), forKey: "vanta.liked")
+        Task { await account.setLiked(v, on) }
     }
     /// Adds channels from a Takeout subscriptions.csv; returns how many were new.
     @discardableResult

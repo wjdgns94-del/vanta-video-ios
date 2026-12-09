@@ -4,6 +4,7 @@ import SwiftUI
 struct PlayerLayer: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @EnvironmentObject var account: AccountStore
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var channelSheet: Channel?
@@ -15,10 +16,14 @@ struct PlayerLayer: View {
             let W = o.size.width, H = o.size.height // the reader ignores the safe area, so this is the whole screen and `safe` the real insets
             let landscape = W > H && W < 1000 // iPad keeps the portrait-style page at any rotation
             let full = player.expanded
-            let vw = full ? W : 104
-            let vh = full ? (landscape ? H : W * 9 / 16) : 58.5
+            let vw: CGFloat = full ? W : 104
+            let portraitH: CGFloat = W * 9 / 16
+            let fullH: CGFloat = landscape ? H : portraitH
+            let vh: CGFloat = full ? fullH : 58.5
             let vx: CGFloat = full ? 0 : 12 + safe.leading
-            let vy: CGFloat = full ? (landscape ? 0 : safe.top) : H - safe.bottom - 49 - 8 - 58.5 - 8
+            let fullY: CGFloat = landscape ? 0 : safe.top
+            let miniY: CGFloat = H - safe.bottom - 49 - 74.5 // above the tab bar: 8 + 58.5 + 8 gap
+            let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
                     Color.black.ignoresSafeArea()
@@ -51,7 +56,7 @@ struct PlayerLayer: View {
             .allowsHitTesting(player.current != nil)
         }
         .ignoresSafeArea()
-        .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { Button("닫기") { channelSheet = nil } } }.environmentObject(player).environmentObject(lib) }
+        .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
         .onChange(of: player.isPlaying) { _, _ in kick() }
         .onChange(of: player.current) { _, _ in showControls = true; kick() }
         .statusBarHidden(player.expanded && player.current != nil && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
@@ -198,6 +203,7 @@ struct PlayerLayer: View {
     private func actions(_ v: Video) -> some View {
         HStack(spacing: 10) {
             chip(lib.isSaved(v) ? "bookmark.fill" : "bookmark", lib.isSaved(v) ? "저장됨" : "저장", on: lib.isSaved(v)) { lib.toggleSaved(v) }
+            if account.signedIn { chip(lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup", "좋아요", on: lib.isLiked(v)) { lib.toggleLiked(v) } }
             AddChip(video: v)
             ShareLink(item: v.shareURL) { chipLabel("square.and.arrow.up", "공유", on: false) }
             Spacer(minLength: 0)

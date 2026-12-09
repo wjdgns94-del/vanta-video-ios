@@ -25,12 +25,12 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
   ok(entries.some(e => e.includes('/shorts/')) && entries.some(e => e.includes('watch?v=')), 'channel feed: shorts links are distinguishable (/shorts/)');
 }
 // 3. static rules
-const code = (swift + src['player.js']).split(String.fromCharCode(10)).filter(l => !/^\s*(\/\/|\*)/.test(l)).join(String.fromCharCode(10)); // comments may say what we avoid
-ok(!/googleapis\.com|AIza|youtubei\/|client_secret|api_key/i.test(code), 'no Data API / youtubei / key in app code');
+const code = (swift.replace(src['Account.swift'], '') + src['player.js']).split(String.fromCharCode(10)).filter(l => !/^\s*(\/\/|\*)/.test(l)).join(String.fromCharCode(10)); // comments may say what we avoid
+ok(!/googleapis\.com|AIza|youtubei\/|client_secret|api_key/i.test(code), 'no Data API / youtubei / key outside Account.swift (the Google sign-in file)');
 ok(/WKContentRuleList/.test(src['PlayerEngine.swift']) && /doubleclick/.test(src['PlayerEngine.swift']) && /ad-showing/.test(src['player.js']) && /ytp-skip-ad/.test(src['player.js']), 'ad blocking: content rules + in-page hide/skip');
 ok(+/REV = (\d+)/.exec(src['player.js'])[1] === +/scriptRev = (\d+)/.exec(src['PlayerEngine.swift'])[1], 'script rev matches in player.js and PlayerEngine.swift');
 ok(!/document\.head \|\| document\.documentElement\)\.appendChild/.test(src['player.js']), 'player.js does not touch <html> at document start (it is null there)');
-for (const k of ['play_fail', 'play_gave_up', 'embed_fallback', 'ad_leak', 'ad_seen', 'rules_compile_fail', 'script_not_injected', 'search_parse_fail', 'feed_fail'])
+for (const k of ['play_fail', 'play_gave_up', 'embed_fallback', 'ad_leak', 'ad_seen', 'rules_compile_fail', 'script_not_injected', 'search_parse_fail', 'feed_fail', 'auth_fail'])
   ok(new RegExp(`["']${k}["']`).test(swift + src['player.js']), `signal kind emitted somewhere: ${k}`);
 const yml = readFileSync('project.yml', 'utf8'), bid = /PRODUCT_BUNDLE_IDENTIFIER: (\S+)/.exec(yml)[1];
 for (const f of readdirSync('.github/workflows')) ok(readFileSync('.github/workflows/' + f, 'utf8').includes(bid) || f.startsWith('simulator'), `${f} knows the bundle id ${bid}`);
@@ -45,5 +45,14 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   const csv = 'Channel Id,Channel Url,Channel Title\nUC3SyT4_WLHzN7JmHQwKQZww,http://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww,"A, B ""x"""\nbad,x,y';
   const rows = csv.split('\n').slice(1).map(l => [...l.matchAll(/"((?:[^"]|"")*)"|([^,]*)(,|$)/g)].length);
   ok(rows[0] >= 3, 'csv sample has the 3 Takeout columns (Swift parser handles quotes)');
+}
+
+// Google sign-in: official flow only
+{
+  const a = src['Account.swift'];
+  ok(/ASWebAuthenticationSession/.test(a) && /code_challenge_method/.test(a) && /S256/.test(a), 'sign-in uses the system sign-in sheet with PKCE');
+  ok(!/customUserAgent|WKWebView|client_secret/.test(a), 'sign-in never uses a web view, user-agent trick or client secret');
+  ok(/GoogleClientID/.test(a) && /GOOGLE_CLIENT_ID/.test(readFileSync('project.yml', 'utf8')) && /GOOGLE_CLIENT_ID/.test(readFileSync('Config.xcconfig', 'utf8')), 'client id comes from one xcconfig line');
+  ok(/kSecClassGenericPassword/.test(a), 'refresh token is kept in the Keychain');
 }
 process.exit(fail ? 1 : 0);

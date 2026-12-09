@@ -8,7 +8,7 @@ enum SearchItem: Identifiable {
     var id: String { switch self { case .video(let v): return "v" + v.id; case .channel(let c): return "c" + c.id } }
 }
 
-private func get(_ url: URL, desktop: Bool = true) async throws -> Data {
+private func fetch(_ url: URL, desktop: Bool = true) async throws -> Data {
     var req = URLRequest(url: url, timeoutInterval: 12) // a hung request must not freeze a screen
     req.setValue(desktop ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36" : "Mozilla/5.0", forHTTPHeaderField: "User-Agent")
     req.setValue("ko-KR,ko;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
@@ -23,7 +23,7 @@ enum SearchService {
     static func search(_ term: String) async throws -> [SearchItem] {
         var c = URLComponents(string: "https://www.youtube.com/results")!
         c.queryItems = [.init(name: "search_query", value: term)]
-        let data = try await get(c.url!)
+        let data = try await fetch(c.url!)
         guard let html = String(data: data, encoding: .utf8), let root = initialData(html) else { throw ServiceError.parseFailed }
         return items(in: root)
     }
@@ -67,7 +67,7 @@ enum ServiceError: Error { case parseFailed }
 enum ChannelFeed {
     static func latest(_ channelID: String) async throws -> [Video] {
         guard channelID.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return [] }
-        let data = try await get(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channelID)")!, desktop: false)
+        let data = try await fetch(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channelID)")!, desktop: false)
         let p = FeedParser(); let x = XMLParser(data: data); x.delegate = p
         guard x.parse() else { throw ServiceError.parseFailed }
         return p.videos

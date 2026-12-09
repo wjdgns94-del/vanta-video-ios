@@ -33,6 +33,7 @@ struct Channel: Codable, Identifiable, Hashable {
     let id: String          // UC… channel id
     var name: String
     var avatar: URL?
+    var subscriptionID: String?  // YouTube's id for the subscription (needed to unsubscribe), set by Google sign-in sync
 }
 
 struct HistoryEntry: Codable, Identifiable, Hashable {
@@ -50,6 +51,8 @@ struct Playlist: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
     var videos: [Video] = []
+    var ytID: String?    // set for playlists that come from the signed-in Google account
+    var remote: Bool?    // true = mirror of a YouTube playlist: read-only here
 }
 
 /// Title typeface: Pretendard (SIL OFL 1.1, bundled in Vanta/Fonts). Font.custom falls back to system if a file is missing.

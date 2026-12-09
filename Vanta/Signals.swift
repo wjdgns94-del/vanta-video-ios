@@ -6,7 +6,7 @@ import UIKit
 /// kinds: play_fail (code 150 page never opened a player, 151 bot/sign-in check, 152 stuck, 153 web engine died, 154 muted, 100/101/2/5 embed errors),
 ///        play_gave_up (every path failed), embed_fallback (watch page failed, ads can't be hidden in the embed),
 ///        ad_leak (an ad survived skipping for 8 s), ad_seen (an ad appeared and was skipped; at most once a day), rules_compile_fail,
-///        script_not_injected (page loaded, no hello from player.js), search_parse_fail, feed_fail (every channel feed failed).
+///        script_not_injected (page loaded, no hello from player.js), auth_fail (Google sign-in or sync failed; detail.step sign_in|refresh|sync), search_parse_fail, feed_fail (every channel feed failed).
 /// Every signal is kept in Documents/signals.jsonl (visible in the Files app) and, if Info.plist SignalEndpoint is set, POSTed as that JSON body.
 /// The endpoint is empty by default: no key and no server ship with the app. Unsent signals wait in UserDefaults and retry on the next signal or launch.
 @MainActor

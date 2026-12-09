@@ -1,4 +1,7 @@
 // Optional endpoint for failure signals, written only by CI or by hand and never committed (see Signals.swift).
 // Format: SIGNAL_URL = https:/$()/ntfy.sh/your-topic   ($() keeps xcconfig from reading // as a comment)
 SIGNAL_URL =
+// Google OAuth iOS client ID for sign-in (Google Cloud > Credentials > iOS client, bundle id app.vantaplayer.client). Not a secret; empty keeps sign-in off.
+// Format: GOOGLE_CLIENT_ID = 1234567890-abcdefg.apps.googleusercontent.com
+GOOGLE_CLIENT_ID =
 #include? "Secrets.xcconfig"

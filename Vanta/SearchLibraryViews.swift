@@ -40,7 +40,7 @@ struct SearchView: View {
     @ViewBuilder private func row(_ item: SearchItem) -> some View {
         switch item {
         case .video(let v):
-            VideoRow(video: v, list: results.compactMap { if case .video(let x) = $0 { return x } else { return nil } })
+            VideoRow(video: v, list: results.compactMap { (r: SearchItem) -> Video? in if case .video(let x) = r { return x } else { return nil } })
                 .listRowSeparator(.hidden).listRowInsets(.init(top: 8, leading: 16, bottom: 8, trailing: 16))
         case .channel(let c):
             HStack(spacing: 14) {
@@ -65,7 +65,7 @@ struct SearchView: View {
                 ForEach(recents, id: \.self) { q in
                     Button { text = q; Task { await run(q) } } label: { Label(q, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary) }
                 }
-                .onDelete { o in recentRaw = recents.enumerated().filter { !o.contains($0.offset) }.map(\.element).joined(separator: "\n") }
+                .onDelete { o in recentRaw = recents.enumerated().filter { !o.contains($0.offset) }.map { $0.element }.joined(separator: "\n") }
             } header: { Text("최근 검색").font(Pro.semibold.font(14)) }
         }
     }
@@ -112,9 +112,25 @@ struct LibraryView: View {
                             }
                         }
                     }
-                    .onDelete { o in o.map { lib.playlists[$0].id }.forEach(lib.deletePlaylist) }
+                    .onDelete { o in o.map { lib.playlists[$0].id }.forEach { lib.deletePlaylist($0) } }
                     Button { newName = ""; naming = true } label: { Label("새 재생목록", systemImage: "plus") }
                 } header: { Text("재생목록").font(Pro.semibold.font(14)) }
+                if !lib.remote.isEmpty {
+                    Section {
+                        ForEach(lib.remote) { p in
+                            NavigationLink(value: p.id) {
+                                HStack(spacing: 12) {
+                                    if let v = p.videos.first { Thumb(video: v).frame(width: 84).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
+                                    else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.14)).frame(width: 84, height: 47.25) }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(p.name).font(Pro.semibold.font(16)).lineLimit(1)
+                                        Text("영상 \(p.videos.count)개").font(Pro.medium.font(13)).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    } header: { Text("내 유튜브").font(Pro.semibold.font(14)) }
+                }
                 Section {
                     NavigationLink { SettingsView() } label: { Label("설정과 점검", systemImage: "gearshape") }
                 }
@@ -137,7 +153,7 @@ struct SavedView: View {
         List {
             if lib.saved.isEmpty { EmptyState(symbol: "bookmark", title: "저장한 영상이 없어요", detail: "영상을 길게 누르거나 플레이어의 저장 버튼을 눌러 보세요.").listRowBackground(Color.clear) }
             ForEach(lib.saved) { VideoRow(video: $0, list: lib.saved).listRowSeparator(.hidden) }
-                .onDelete { o in o.map { lib.saved[$0] }.forEach(lib.toggleSaved) }
+                .onDelete { o in o.map { lib.saved[$0] }.forEach { lib.toggleSaved($0) } }
         }
         .listStyle(.plain).navigationTitle("저장한 영상").contentMargins(.bottom, 76, for: .scrollContent)
     }
@@ -151,7 +167,7 @@ struct HistoryView: View {
             ForEach(lib.history) { e in VideoRow(video: e.video, list: lib.history.map(\.video)).listRowSeparator(.hidden) }
         }
         .listStyle(.plain).navigationTitle("시청 기록").contentMargins(.bottom, 76, for: .scrollContent)
-        .toolbar { if !lib.history.isEmpty { Button("모두 지우기", role: .destructive) { lib.clearHistory() } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("모두 지우기", role: .destructive) { lib.clearHistory() }.disabled(lib.history.isEmpty) } }
     }
 }
 
@@ -165,7 +181,7 @@ struct SubsView: View {
                     HStack(spacing: 12) { Avatar(name: c.name, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).lineLimit(1) }
                 }
             }
-            .onDelete { o in o.map { lib.subs[$0] }.forEach(lib.toggleSub) }
+            .onDelete { o in o.map { lib.subs[$0] }.forEach { lib.toggleSub($0) } }
             Section { ImportSubsButton(title: "구독 목록 가져오기") }
         }
         .navigationTitle("구독 채널").contentMargins(.bottom, 76, for: .scrollContent)
@@ -178,10 +194,11 @@ struct PlaylistView: View {
     let id: UUID
     @State private var renaming = false
     @State private var name = ""
-    private var playlist: Playlist? { lib.playlists.first { $0.id == id } }
+    private var playlist: Playlist? { lib.playlists.first { $0.id == id } ?? lib.remote.first { $0.id == id } }
 
     var body: some View {
         if let p = playlist {
+            let editable = p.remote != true
             List {
                 if p.videos.isEmpty { EmptyState(symbol: "text.badge.plus", title: "비어 있어요", detail: "영상을 길게 눌러 '재생목록에 추가'를 선택하세요.").listRowBackground(Color.clear) }
                 else {
@@ -191,16 +208,20 @@ struct PlaylistView: View {
                     }
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
-                ForEach(p.videos) { VideoRow(video: $0, list: p.videos).listRowSeparator(.hidden) }
+                ForEach(p.videos) { VideoRow(video: $0, list: p.videos).listRowSeparator(.hidden).deleteDisabled(!editable).moveDisabled(!editable) }
                     .onDelete { lib.removeVideos(at: $0, from: id) }
                     .onMove { lib.moveVideos(from: $0, to: $1, in: id) }
             }
             .listStyle(.plain).navigationTitle(p.name).contentMargins(.bottom, 76, for: .scrollContent)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { Menu {
-                    Button { name = p.name; renaming = true } label: { Label("이름 바꾸기", systemImage: "pencil") }
-                    EditButton()
-                } label: { Image(systemName: "ellipsis.circle") } }
+                ToolbarItem(placement: .primaryAction) {
+                    if editable {
+                        Menu {
+                            Button { name = p.name; renaming = true } label: { Label("이름 바꾸기", systemImage: "pencil") }
+                            EditButton()
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
             }
             .alert("이름 바꾸기", isPresented: $renaming) {
                 TextField("이름", text: $name)
@@ -237,7 +258,7 @@ struct AddToPlaylistSheet: View {
             }
             .foregroundStyle(.primary)
             .navigationTitle("추가").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("완료") { dismiss() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
     }
@@ -245,18 +266,24 @@ struct AddToPlaylistSheet: View {
 
 struct SettingsView: View {
     @EnvironmentObject var player: PlayerStore
-    @State private var shown = false
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? ""
+        let b = info?["CFBundleVersion"] as? String ?? ""
+        return "\(v) (\(b))"
+    }
     var body: some View {
         List {
             Section {
                 ImportSubsButton(title: "구독 목록 가져오기")
             } footer: { Text("Google 테이크아웃(takeout.google.com)에서 YouTube의 '구독정보'만 골라 내려받은 subscriptions.csv 파일을 선택하세요. 로그인 없이 구독 채널을 옮겨요.") }
+            AccountSection()
             Section("점검") {
                 LabeledContent("신호 보내기", value: Signals.endpoint == nil ? "꺼짐 (기록만 저장)" : "켜짐")
                 NavigationLink("최근 신호 기록") { LogView(title: "최근 신호", lines: Signals.recent(30)) }
                 NavigationLink("재생 기록") { LogView(title: "재생 기록", lines: player.diagLines) }
             }
-            Section { LabeledContent("버전", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")") }
+            Section { LabeledContent("버전", value: versionText) }
         }
         .navigationTitle("설정과 점검").contentMargins(.bottom, 76, for: .scrollContent)
     }
@@ -271,5 +298,27 @@ struct LogView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings block: sign in with Google (official sign-in sheet), sync, sign out.
+struct AccountSection: View {
+    @EnvironmentObject var account: AccountStore
+    var body: some View {
+        Section {
+            if !account.available {
+                Label("로그인 설정(클라이언트 ID)이 아직 없어요", systemImage: "person.crop.circle.badge.exclamationmark").foregroundStyle(.secondary)
+            } else if account.signedIn {
+                LabeledContent("계정", value: account.name ?? "연결됨")
+                if let d = account.lastSync { LabeledContent("마지막 동기화", value: d.formatted(date: .abbreviated, time: .shortened)) }
+                Button { Task { await account.sync() } } label: { Label(account.busy ? "동기화 중…" : "지금 동기화", systemImage: "arrow.triangle.2.circlepath") }.disabled(account.busy)
+                Button("로그아웃", role: .destructive) { account.signOut() }
+            } else {
+                Button { Task { await account.signIn() } } label: { Label(account.busy ? "로그인 중…" : "Google로 로그인", systemImage: "person.crop.circle") }.disabled(account.busy)
+            }
+            if let m = account.message { Text(m).font(.footnote).foregroundStyle(.red) }
+        } header: { Text("내 유튜브 계정") } footer: {
+            Text("구글 공식 로그인 창으로 로그인해요. 구독 채널·재생목록·좋아요 표시한 영상을 가져오고, 구독·좋아요는 계정에도 반영돼요. 맞춤 추천과 시청 기록은 유튜브가 제공하지 않아요.")
+        }
     }
 }
