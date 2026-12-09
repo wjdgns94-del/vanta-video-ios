@@ -1,0 +1,17 @@
+.DS_Store
+*.xcodeproj
+build/
+DerivedData/
+graphify-out/
+.loop/
+tmp/
+*.p8
+*.p12
+*.mobileprovision
+.env
+Secrets.xcconfig
+reference/shots/
+reference/sheet.jpg
+ids.txt
+noblock_ads.txt
+__pycache__/

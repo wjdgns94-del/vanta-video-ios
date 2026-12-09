@@ -1,0 +1,75 @@
+name: simulator-shots
+
+# Manual only, needs no secrets: compiles the app for the iOS Simulator and captures screens (light and dark).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    if: github.event_name == 'workflow_dispatch' && !github.event.repository.fork
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26"
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project Vanta.xcodeproj -scheme Vanta -configuration Debug \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | tail -n 80
+      - name: Check bundled fonts
+        run: |
+          ls -l build/Build/Products/Debug-iphonesimulator/Vanta.app/*.otf
+          plutil -p build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist | grep -A4 UIAppFonts
+          for n in Medium SemiBold ExtraBold; do test -s build/Build/Products/Debug-iphonesimulator/Vanta.app/Pretendard-$n.otf; done
+      - name: Capture screens
+        run: |
+          mkdir -p shots
+          APP=app.vantaplayer.client
+          shoot() { # $1 = device name pattern, $2 = file prefix, $3 = "ipad" for the wide-screen set
+            P=$2
+            UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+            [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+            snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
+              n=$1; w=$2; shift 2
+              xcrun simctl terminate "$UDID" $APP || true
+              xcrun simctl launch "$UDID" $APP "$@"
+              sleep "$w"
+              xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
+              case "$n" in *landscape*) sips -r 270 "shots/${P}_${n}.png" >/dev/null || true;; esac
+            }
+            snap home 24 -vanta.tab 0 -vanta.demo 1
+            snap search 18 -vanta.tab 1 -vanta.demo 1 -vanta.query "아이유"
+            snap library 16 -vanta.tab 2 -vanta.demo 1
+            snap home_empty 8 -vanta.tab 0
+            snap player 30 -vanta.tab 0 -vanta.demo 2
+            snap player_ad 30 -vanta.tab 0 -vanta.demo 3
+            snap player_failed 30 -vanta.tab 0 -vanta.demo 4
+            snap player_landscape 30 -vanta.tab 0 -vanta.demo 2 -vanta.landscape 1
+            snap intro 3 -vanta.tab 0 -vanta.introHold 1
+            snap play_real 45 -vanta.tab 0 -vanta.demo 5
+            xcrun simctl terminate "$UDID" $APP || true
+            xcrun simctl shutdown "$UDID" || true
+          }
+          shoot "iPhone 1[5-9]" iphone || shoot "iPhone" iphone
+          shoot "iPad Pro 1[0-9]-inch" ipad ipad || shoot "iPad" ipad ipad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vanta-screens
+          path: |
+            shots/*.png
+            build.log
+          retention-days: 14
