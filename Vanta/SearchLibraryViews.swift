@@ -16,7 +16,7 @@ struct SearchView: View {
                 case 1: ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(Color.clear).padding(.top, 40)
                 case 3, 4: VStack(spacing: 12) {
                     EmptyState(symbol: "wifi.exclamationmark", title: state == 4 ? "검색 결과를 읽지 못했어요" : "검색하지 못했어요",
-                               detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 점검 신호를 보냈어요." : "연결을 확인하고 다시 시도해 보세요.")
+                               detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
                     Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
                 }.listRowSeparator(.hidden).listRowBackground(Color.clear)
                 case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").listRowBackground(Color.clear) }

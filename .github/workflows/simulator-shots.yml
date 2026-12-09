@@ -63,6 +63,8 @@ jobs:
             UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
             [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
             xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            # iPad ignores rotation requests from apps that allow split-screen: for this capture-only build, mark it full-screen so landscape can be shot.
+            [ "$3" = "ipad" ] && plutil -replace UIRequiresFullScreen -bool true build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist
             xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
             snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
               n=$1; w=$2; shift 2

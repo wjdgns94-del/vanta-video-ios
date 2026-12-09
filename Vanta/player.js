@@ -25,6 +25,12 @@
   var inAd = false, adMs = 0, leakSent = false;
 
   function vid() { return document.querySelector('video'); }
+  // The style above hides every element, and innerText skips hidden ones: switch it off for this one synchronous read (no paint in between).
+  function pageText() {
+    if (!document.body) return '';
+    s.disabled = true; var t = document.body.innerText || ''; s.disabled = false;
+    return t.replace(/\s+/g, ' ');
+  }
   // Short, search-term-free description of the page so a repair can see what changed.
   function snap() {
     var p = document.querySelector('.html5-video-player,#player,#movie_player') || document.body;
@@ -35,7 +41,7 @@
     var v = vid();
     return {
       rev: REV, url: location.pathname, title: (document.title || '').slice(0, 40),
-      text: (document.body ? document.body.innerText.slice(0, 120).replace(/\s+/g, ' ') : ''),
+      text: pageText().slice(0, 120),
       video: !!v, ready: v ? v.readyState : -1, adClasses: Object.keys(cls).slice(0, 14).join(' '),
       skipBtn: !!document.querySelector(SKIP), playerClass: p && p.className ? String(p.className).slice(0, 80) : ''
     };
@@ -57,7 +63,7 @@
     var m = document.querySelector('meta[itemprop="channelId"]'), id = m && m.content;
     if (!id) { var h = document.querySelector('a[href^="/channel/UC"]'); id = h && ((/\/channel\/(UC[\w-]{22})/.exec(h.getAttribute('href')) || [])[1]); }
     var n = document.querySelector('[itemprop="author"] [itemprop="name"]'), t = document.querySelector('meta[property="og:title"]');
-    if (id) post({ e: 'meta', c: id, a: (n && (n.content || n.textContent)) || '', t: (t && t.content) || '' });
+    if (id) post({ e: 'meta', c: id, a: (n && (n.getAttribute('content') || n.textContent)) || '', t: (t && t.getAttribute('content')) || '' });
     return !!id;
   }
   post({ e: 'hello', v: REV });
@@ -72,7 +78,7 @@
     var v = vid();
     if (!v) {
       waited += 0.3;
-      if (waited > 12) fail(/bot|봇|Sign in|로그인/i.test(document.body ? document.body.innerText : '') ? 151 : 150);
+      if (waited > 12) fail(/not a bot|봇이 아|로봇이 아|unusual traffic|Sign in to confirm/i.test(pageText()) ? 151 : 150);
       return;
     }
     if (metaTries >= 0 && ++metaTries < 40) { if (meta()) metaTries = -1; }
