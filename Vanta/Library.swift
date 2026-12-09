@@ -1,0 +1,119 @@
+import Foundation
+import SwiftUI
+
+/// Everything the user keeps, on this device only: subscribed channels, saved videos, playlists, watch history, the cached feed.
+@MainActor
+final class LibraryStore: ObservableObject {
+    @Published private(set) var subs: [Channel] = []
+    @Published private(set) var saved: [Video] = []
+    @Published private(set) var playlists: [Playlist] = []
+    @Published private(set) var history: [HistoryEntry] = []
+    @Published private(set) var feed: [Video] = []
+    @Published private(set) var refreshing = false
+    @Published private(set) var feedFailed = 0 // channels whose feed could not be read in the last refresh
+    @Published private(set) var lastRefresh: Date?
+
+    init() {
+        subs = Self.read("vanta.subs"); saved = Self.read("vanta.saved"); playlists = Self.read("vanta.playlists")
+        history = Self.read("vanta.history"); feed = Self.read("vanta.feed")
+        lastRefresh = UserDefaults.standard.object(forKey: "vanta.feedAt") as? Date
+        #if DEBUG
+        if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { Task { await seedDemo() } }
+        #endif
+    }
+
+    // MARK: subscriptions + feed
+    func isSubscribed(_ id: String?) -> Bool { id != nil && subs.contains { $0.id == id } }
+    func toggleSub(_ c: Channel) {
+        if let i = subs.firstIndex(where: { $0.id == c.id }) { subs.remove(at: i); feed.removeAll { $0.channelID == c.id } }
+        else { subs.insert(c, at: 0); Task { await refreshFeed() } }
+        Self.write(subs, "vanta.subs"); Self.write(feed, "vanta.feed")
+    }
+    /// Adds channels from a Takeout subscriptions.csv; returns how many were new.
+    @discardableResult
+    func importCSV(_ text: String) -> Int {
+        let new = SubscriptionCSV.parse(text).filter { c in !subs.contains { $0.id == c.id } }
+        subs += new; Self.write(subs, "vanta.subs")
+        if !new.isEmpty { Task { await refreshFeed() } }
+        return new.count
+    }
+    func refreshFeed() async {
+        guard !refreshing else { return }
+        guard !subs.isEmpty else { feed = []; return }
+        refreshing = true
+        let r = await ChannelFeed.merged(subs)
+        refreshing = false
+        feedFailed = r.failed
+        if r.videos.isEmpty && r.failed == subs.count { Signals.send("feed_fail", detail: ["channels": "\(subs.count)"]); return } // keep the cached feed
+        feed = Array(r.videos.prefix(120)); lastRefresh = Date()
+        Self.write(feed, "vanta.feed"); UserDefaults.standard.set(lastRefresh, forKey: "vanta.feedAt")
+    }
+
+    // MARK: saved + playlists
+    func isSaved(_ v: Video) -> Bool { saved.contains(v) }
+    func toggleSaved(_ v: Video) {
+        if let i = saved.firstIndex(of: v) { saved.remove(at: i) } else { saved.insert(v, at: 0) }
+        Self.write(saved, "vanta.saved")
+    }
+    private func savePlaylists() { Self.write(playlists, "vanta.playlists") }
+    private func edit(_ id: UUID, _ change: (inout Playlist) -> Void) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        change(&playlists[i]); savePlaylists()
+    }
+    @discardableResult
+    func createPlaylist(name: String, videos: [Video] = []) -> UUID {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = Playlist(name: n.isEmpty ? "새 재생목록" : String(n.prefix(60)), videos: videos)
+        playlists.append(p); savePlaylists(); return p.id
+    }
+    func toggle(_ v: Video, in id: UUID) {
+        edit(id) { if let i = $0.videos.firstIndex(of: v) { $0.videos.remove(at: i) } else { $0.videos.append(v) } }
+    }
+    func removeVideos(at o: IndexSet, from id: UUID) { edit(id) { $0.videos.remove(atOffsets: o) } }
+    func moveVideos(from o: IndexSet, to d: Int, in id: UUID) { edit(id) { $0.videos.move(fromOffsets: o, toOffset: d) } }
+    func rename(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { edit(id) { $0.name = String(n.prefix(60)) } }
+    }
+    func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; savePlaylists() }
+
+    // MARK: history
+    func resumePoint(_ id: String) -> Double? { history.first { $0.id == id }.flatMap { $0.resumable ? $0.position : nil } }
+    func started(_ v: Video) {
+        if let i = history.firstIndex(where: { $0.id == v.id }) { var e = history.remove(at: i); e.watchedAt = Date(); history.insert(e, at: 0) }
+        else { history.insert(HistoryEntry(video: v, position: 0, duration: 0, watchedAt: Date()), at: 0) }
+        if history.count > 200 { history.removeLast() }
+        Self.write(history, "vanta.history")
+    }
+    func progress(_ v: Video, position: Double, duration: Double) {
+        guard let i = history.firstIndex(where: { $0.id == v.id }) else { return }
+        history[i].position = position; history[i].duration = duration
+        Self.write(history, "vanta.history")
+    }
+    func clearHistory() { history = []; Self.write(history, "vanta.history") }
+    var resumeShelf: [HistoryEntry] { history.filter(\.resumable).prefix(10).map { $0 } }
+
+    // MARK: storage
+    private static func read<T: Decodable>(_ key: String) -> [T] {
+        guard let d = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode([T].self, from: d) else { return [] }
+        return v
+    }
+    private static func write<T: Encodable>(_ list: [T], _ key: String) {
+        if let d = try? JSONEncoder().encode(list) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    #if DEBUG
+    /// Simulator screenshots only (-vanta.demo 1): subscribe to a few real public channels so every screen has content.
+    private func seedDemo() async {
+        if subs.isEmpty {
+            subs = [Channel(id: "UC3SyT4_WLHzN7JmHQwKQZww", name: "이지금 [IU Official]", avatar: nil),
+                    Channel(id: "UCF0pVplsI8R5kcAqgtoRqoA", name: "Popular Music", avatar: nil),
+                    Channel(id: "UC-9-kyTW8ZkZNDHQJ6FgpwQ", name: "Music", avatar: nil)]
+        }
+        await refreshFeed()
+        if saved.isEmpty { saved = Array(feed.prefix(4)) }
+        if playlists.isEmpty { createPlaylist(name: "나중에 볼 것", videos: Array(feed.prefix(5))) }
+        if history.isEmpty, let v = feed.first { history = [HistoryEntry(video: v, position: 312, duration: 640, watchedAt: Date())] }
+    }
+    #endif
+}

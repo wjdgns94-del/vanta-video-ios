@@ -1,0 +1,261 @@
+import SwiftUI
+
+/// The player lives above the tabs. One web view moves between three places: the full player, the landscape full screen, and the mini bar.
+struct PlayerLayer: View {
+    @EnvironmentObject var player: PlayerStore
+    @EnvironmentObject var lib: LibraryStore
+    @State private var showControls = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var channelSheet: Channel?
+    @State private var drag: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { o in
+            let safe = o.safeAreaInsets
+            let W = o.size.width, H = o.size.height // the reader ignores the safe area, so this is the whole screen and `safe` the real insets
+            let landscape = W > H && W < 1000 // iPad keeps the portrait-style page at any rotation
+            let full = player.expanded
+            let vw = full ? W : 104
+            let vh = full ? (landscape ? H : W * 9 / 16) : 58.5
+            let vx: CGFloat = full ? 0 : 12 + safe.leading
+            let vy: CGFloat = full ? (landscape ? 0 : safe.top) : H - safe.bottom - 49 - 8 - 58.5 - 8
+            ZStack(alignment: .topLeading) {
+                if full {
+                    Color.black.ignoresSafeArea()
+                    if !landscape {
+                        details.padding(.top, safe.top + W * 9 / 16)
+                    }
+                }
+                if player.current != nil {
+                    ZStack {
+                        VideoSurface(webView: player.activeView)
+                        #if DEBUG
+                        if player.demoStill, let v = player.current { Thumb(video: v, hq: true).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
+                        #endif
+                        if player.adActive { adCover(small: !full) }
+                        if full { controls(W: W, landscape: landscape, safeTop: landscape ? max(safe.top, 12) : 0) }
+                    }
+                    .frame(width: vw, height: vh)
+                    .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
+                    .offset(x: vx, y: vy + (full ? max(0, drag) : 0))
+                    .gesture(DragGesture().onChanged { drag = $0.translation.height }.onEnded { v in
+                        if v.translation.height > 90 { player.expanded = false }
+                        withAnimation(.snappy) { drag = 0 }
+                    }, including: full ? .all : .none)
+                    .onTapGesture { if full { toggleControls() } else { player.expanded = true } }
+                    if !full { miniBar(x: vx + vw + 12, y: vy, h: vh, W: W) }
+                }
+            }
+            .frame(width: W, height: H, alignment: .topLeading)
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: player.expanded)
+            .allowsHitTesting(player.current != nil)
+        }
+        .ignoresSafeArea()
+        .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { Button("닫기") { channelSheet = nil } } }.environmentObject(player).environmentObject(lib) }
+        .onChange(of: player.isPlaying) { _, _ in kick() }
+        .onChange(of: player.current) { _, _ in showControls = true; kick() }
+        .statusBarHidden(player.expanded && player.current != nil && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
+    }
+
+    // MARK: pieces
+    private func adCover(small: Bool) -> some View {
+        ZStack {
+            Color.black
+            VStack(spacing: small ? 0 : 10) {
+                ProgressView().tint(.white).controlSize(small ? .small : .regular)
+                if !small { Text("광고를 건너뛰는 중…").font(Pro.medium.font(14)).foregroundStyle(.white.opacity(0.75)) }
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private func toggleControls() { withAnimation(.easeOut(duration: 0.2)) { showControls.toggle() }; kick() }
+    private func kick() {
+        hideTask?.cancel()
+        guard player.isPlaying, showControls else { return }
+        hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false } } }
+    }
+
+    @ViewBuilder private func controls(W: CGFloat, landscape: Bool, safeTop: CGFloat) -> some View {
+        ZStack {
+            if player.path == .failed { failureView }
+            else if player.path == .embed && showControls {
+                VStack { Spacer(); Text("공식 플레이어로 재생 중 · 광고가 나올 수 있어요").font(Pro.medium.font(12)).padding(.horizontal, 12).padding(.vertical, 6).glassSurface(Capsule()).padding(.bottom, 44) }
+            }
+            if player.path != .failed && !player.adActive {
+                if showControls || !player.isPlaying {
+                    LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+                    VStack {
+                        HStack(spacing: 10) {
+                            roundButton("chevron.down", label: "작게") { player.expanded = false }
+                            if landscape { Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.white) }
+                            Spacer()
+                            if player.path == .watch { roundButton("pip.enter", label: "화면 속 화면") { player.pip() } }
+                            speedMenu
+                        }
+                        .padding(.horizontal, 12).padding(.top, 8 + safeTop)
+                        Spacer()
+                        HStack(spacing: 34) {
+                            roundButton("gobackward.10", size: 22, label: "10초 뒤로") { player.skip(-10) }
+                            Button { player.toggle() } label: {
+                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundStyle(.white)
+                                    .frame(width: 68, height: 68).glassSurface(Circle(), interactive: true).contentTransition(.symbolEffect(.replace))
+                            }
+                            .buttonStyle(PressStyle()).accessibilityLabel(player.isPlaying ? "일시정지" : "재생")
+                            roundButton("goforward.10", size: 22, label: "10초 앞으로") { player.skip(10) }
+                        }
+                        Spacer()
+                        Scrubber().padding(.horizontal, 16).padding(.bottom, landscape ? 18 : 8)
+                    }
+                    .transition(.opacity)
+                }
+                if player.isLoading && player.isPlaying == false && player.position < 0.5 { ProgressView().tint(.white).controlSize(.large) }
+            }
+        }
+        .tint(.white)
+    }
+
+    private var failureView: some View {
+        ZStack {
+            Color.black.opacity(0.88)
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 28)).foregroundStyle(.white.opacity(0.8))
+                Text(player.failure ?? "재생하지 못했어요").font(Pro.semibold.font(15)).foregroundStyle(.white).multilineTextAlignment(.center)
+                Text("점검 신호를 남겼어요.").font(Pro.medium.font(12)).foregroundStyle(.white.opacity(0.6))
+                Button("다시 시도") { player.retry() }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+            }.padding(20)
+        }
+    }
+
+    private func roundButton(_ symbol: String, size: CGFloat = 17, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).glassSurface(Circle(), interactive: true)
+        }
+        .buttonStyle(PressStyle()).accessibilityLabel(label)
+    }
+
+    private var speedMenu: some View {
+        Menu {
+            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                Button { player.setRate(r) } label: { if player.rate == r { Label(rateText(r), systemImage: "checkmark") } else { Text(rateText(r)) } }
+            }
+        } label: {
+            Text(rateText(player.rate)).font(Pro.semibold.font(14).monospacedDigit()).foregroundStyle(.white).frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).glassSurface(Capsule(), interactive: true)
+        }
+        .accessibilityLabel("재생 속도")
+    }
+    private func rateText(_ r: Double) -> String { (r == r.rounded() ? String(Int(r)) : String(format: "%g", r)) + "x" }
+
+    private func miniBar(x: CGFloat, y: CGFloat, h: CGFloat, W: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.current?.title ?? "").font(Pro.semibold.font(14)).lineLimit(1)
+                Text(player.current?.channelName ?? "").font(Pro.medium.font(12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button { player.toggle() } label: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 20)).frame(width: 40, height: 40) }
+                .accessibilityLabel(player.isPlaying ? "일시정지" : "재생")
+            Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 40).foregroundStyle(.secondary) }
+                .accessibilityLabel("닫기")
+        }
+        .foregroundStyle(.primary)
+        .padding(.trailing, 6)
+        .frame(width: W - x - 12, height: h, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { player.expanded = true }
+        .offset(x: x, y: y)
+    }
+
+    // MARK: details under the video
+    private var details: some View {
+        ScrollView {
+            if let v = player.current {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(v.title.isEmpty ? "불러오는 중…" : v.title).font(Pro.extrabold.font(20, relativeTo: .title3)).lineLimit(4)
+                    if !v.meta.isEmpty { Text(v.meta).font(Pro.medium.font(13)).foregroundStyle(.secondary) }
+                    if !v.channelName.isEmpty || v.channelID != nil {
+                        let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar) }
+                        HStack(spacing: 12) {
+                            Button { if let ch { channelSheet = ch } } label: {
+                                HStack(spacing: 10) { Avatar(name: v.channelName, url: ch?.avatar, size: 40); Text(v.channelName).font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.primary) }
+                            }.buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                            if let ch { SubscribeButton(channel: ch) }
+                        }
+                    }
+                    actions(v)
+                    if !player.upNext.isEmpty {
+                        SectionTitle(text: "다음 영상").padding(.top, 6)
+                        ForEach(player.upNext.prefix(25)) { VideoRow(video: $0, list: player.queue) }
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background(Color(white: 0.04))
+    }
+
+    private func actions(_ v: Video) -> some View {
+        HStack(spacing: 10) {
+            chip(lib.isSaved(v) ? "bookmark.fill" : "bookmark", lib.isSaved(v) ? "저장됨" : "저장", on: lib.isSaved(v)) { lib.toggleSaved(v) }
+            AddChip(video: v)
+            ShareLink(item: v.shareURL) { chipLabel("square.and.arrow.up", "공유", on: false) }
+            Spacer(minLength: 0)
+        }
+    }
+    private func chip(_ symbol: String, _ text: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { chipLabel(symbol, text, on: on) }.buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: on)
+    }
+    private func chipLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
+        Label(text, systemImage: symbol).font(Pro.semibold.font(14)).foregroundStyle(on ? Brand.accent : .primary)
+            .padding(.horizontal, 14).padding(.vertical, 9).background(Color.white.opacity(0.1), in: Capsule())
+    }
+}
+
+struct AddChip: View {
+    let video: Video
+    @State private var open = false
+    var body: some View {
+        Button { open = true } label: {
+            Label("재생목록", systemImage: "text.badge.plus").font(Pro.semibold.font(14)).foregroundStyle(.primary)
+                .padding(.horizontal, 14).padding(.vertical, 9).background(Color.white.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .sheet(isPresented: $open) { AddToPlaylistSheet(video: video) }
+    }
+}
+
+/// Drag to seek. While dragging, the time under the thumb is what you will get; the player only moves when you let go.
+struct Scrubber: View {
+    @EnvironmentObject var player: PlayerStore
+    @State private var dragging: Double?
+    var body: some View {
+        let dur = max(player.duration, 1)
+        let pos = dragging ?? player.position
+        VStack(spacing: 6) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.28))
+                    Capsule().fill(Brand.accent).frame(width: g.size.width * min(1, max(0, pos / dur)))
+                }
+                .frame(height: dragging == nil ? 4 : 8).frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { dragging = min(1, max(0, $0.location.x / g.size.width)) * dur }
+                    .onEnded { v in player.seek(to: min(1, max(0, v.location.x / g.size.width)) * dur); dragging = nil })
+                .animation(.snappy(duration: 0.15), value: dragging == nil)
+            }
+            .frame(height: 24)
+            HStack {
+                Text(timeString(pos)).font(.system(size: 12, weight: .medium).monospacedDigit())
+                Spacer()
+                Text(timeString(player.duration)).font(.system(size: 12, weight: .medium).monospacedDigit())
+            }
+            .foregroundStyle(.white.opacity(0.85))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("재생 위치")
+        .accessibilityValue("\(timeString(pos)) / \(timeString(player.duration))")
+        .accessibilityAdjustableAction { d in player.skip(d == .increment ? 10 : -10) }
+    }
+}

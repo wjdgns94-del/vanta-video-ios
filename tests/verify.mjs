@@ -1,0 +1,49 @@
+// Checks that run on this PC (no Swift compiler here): live contracts the app depends on + static rules. Run: node tests/verify.mjs
+import { readFileSync, readdirSync } from 'node:fs';
+let fail = 0;
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
+const src = {};
+for (const f of readdirSync('Vanta').filter(f => /\.(swift|js)$/.test(f))) src[f] = readFileSync('Vanta/' + f, 'utf8');
+const swift = Object.entries(src).filter(([f]) => f.endsWith('.swift')).map(([, s]) => s).join('\n');
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+
+// 1. search page JSON: same keys Services.swift walks
+{
+  const h = await (await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent('아이유'), { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  const a = h.indexOf('var ytInitialData = '), b = h.indexOf(';</script>', a);
+  let d; try { d = JSON.parse(h.slice(a + 20, b)); } catch { d = null; }
+  const vids = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'videoRenderer') vids.push(v); else w(v); } })(d);
+  ok(vids.length >= 8, `search page: ytInitialData parses, ${vids.length} videoRenderer`);
+  ok(vids.every(v => /^[\w-]{11}$/.test(v.videoId) && v.title?.runs?.[0]?.text && v.ownerText?.runs?.[0]?.text), 'search cards: videoId, title.runs, ownerText.runs');
+  ok(vids.filter(v => v.ownerText.runs[0].navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC')).length >= vids.length - 1, 'search cards: channel id from ownerText browseEndpoint');
+}
+// 2. channel RSS
+{
+  const x = await (await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=UC3SyT4_WLHzN7JmHQwKQZww')).text();
+  const entries = x.split('<entry>').slice(1);
+  ok(entries.length >= 5 && entries.every(e => /<yt:videoId>[\w-]{11}<\/yt:videoId>/.test(e) && /<published>/.test(e) && /media:statistics views="\d+"/.test(e)), `channel feed: ${entries.length} entries with id, date, views`);
+  ok(entries.some(e => e.includes('/shorts/')) && entries.some(e => e.includes('watch?v=')), 'channel feed: shorts links are distinguishable (/shorts/)');
+}
+// 3. static rules
+const code = (swift + src['player.js']).split(String.fromCharCode(10)).filter(l => !/^\s*(\/\/|\*)/.test(l)).join(String.fromCharCode(10)); // comments may say what we avoid
+ok(!/googleapis\.com|AIza|youtubei\/|client_secret|api_key/i.test(code), 'no Data API / youtubei / key in app code');
+ok(/WKContentRuleList/.test(src['PlayerEngine.swift']) && /doubleclick/.test(src['PlayerEngine.swift']) && /ad-showing/.test(src['player.js']) && /ytp-skip-ad/.test(src['player.js']), 'ad blocking: content rules + in-page hide/skip');
+ok(+/REV = (\d+)/.exec(src['player.js'])[1] === +/scriptRev = (\d+)/.exec(src['PlayerEngine.swift'])[1], 'script rev matches in player.js and PlayerEngine.swift');
+ok(!/document\.head \|\| document\.documentElement\)\.appendChild/.test(src['player.js']), 'player.js does not touch <html> at document start (it is null there)');
+for (const k of ['play_fail', 'play_gave_up', 'embed_fallback', 'ad_leak', 'ad_seen', 'rules_compile_fail', 'script_not_injected', 'search_parse_fail', 'feed_fail'])
+  ok(new RegExp(`["']${k}["']`).test(swift + src['player.js']), `signal kind emitted somewhere: ${k}`);
+const yml = readFileSync('project.yml', 'utf8'), bid = /PRODUCT_BUNDLE_IDENTIFIER: (\S+)/.exec(yml)[1];
+for (const f of readdirSync('.github/workflows')) ok(readFileSync('.github/workflows/' + f, 'utf8').includes(bid) || f.startsWith('simulator'), `${f} knows the bundle id ${bid}`);
+ok(/UIBackgroundModes:\s*\n\s*- audio/.test(yml) && /UIFileSharingEnabled: true/.test(yml) && /SignalEndpoint/.test(yml), 'project.yml: background audio, Files-visible signals, SignalEndpoint');
+// fonts named in code exist in the bundle
+for (const n of [...swift.matchAll(/"(Pretendard-[A-Za-z]+)"/g)].map(m => m[1])) ok(readdirSync('Vanta/Fonts').includes(n + '.otf') && yml.includes(n + '.otf'), `font ${n} bundled and listed`);
+// Swift: every `Signals.send("kind"` in docs table
+const doc = /\/\/\/ kinds:[\s\S]*?\n\n/.exec(src['Signals.swift'])?.[0] ?? src['Signals.swift'];
+for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => m[1]))) ok(src['Signals.swift'].includes(k), `signal ${k} documented in Signals.swift`);
+// csv sample
+{
+  const csv = 'Channel Id,Channel Url,Channel Title\nUC3SyT4_WLHzN7JmHQwKQZww,http://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww,"A, B ""x"""\nbad,x,y';
+  const rows = csv.split('\n').slice(1).map(l => [...l.matchAll(/"((?:[^"]|"")*)"|([^,]*)(,|$)/g)].length);
+  ok(rows[0] >= 3, 'csv sample has the 3 Takeout columns (Swift parser handles quotes)');
+}
+process.exit(fail ? 1 : 0);

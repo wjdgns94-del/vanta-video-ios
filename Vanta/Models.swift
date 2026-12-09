@@ -1,0 +1,79 @@
+import Foundation
+import SwiftUI
+
+struct Video: Codable, Identifiable, Hashable {
+    let id: String
+    var title: String
+    var channelName: String
+    var channelID: String?
+    var duration: String?   // "12:34" as YouTube prints it (search only)
+    var views: String?      // "조회수 1.2만회" or a plain number from the feed
+    var published: String?  // "3일 전" (search only)
+    var date: Date?         // exact date (feed only)
+
+    static func == (a: Video, b: Video) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+
+    // hq720 is sharp but missing on old videos; Thumb falls back to mq.
+    var thumbHQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg") }
+    var thumbMQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+    var shareURL: URL { URL(string: "https://youtu.be/\(id)")! }
+
+    /// "조회수 1.2만회 · 3일 전" from whatever this source knows.
+    var meta: String {
+        let when = published ?? date.map { Self.rel.localizedString(for: $0, relativeTo: Date()) }
+        return [views, when].compactMap { $0 }.joined(separator: " · ")
+    }
+    private static let rel: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: "ko_KR"); f.unitsStyle = .short; return f
+    }()
+}
+
+struct Channel: Codable, Identifiable, Hashable {
+    let id: String          // UC… channel id
+    var name: String
+    var avatar: URL?
+}
+
+struct HistoryEntry: Codable, Identifiable, Hashable {
+    var video: Video
+    var position: Double
+    var duration: Double
+    var watchedAt: Date
+    var id: String { video.id }
+    var progress: Double { duration > 0 ? min(1, position / duration) : 0 }
+    /// Worth resuming: started, not finished.
+    var resumable: Bool { position > 10 && progress < 0.94 }
+}
+
+struct Playlist: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var videos: [Video] = []
+}
+
+/// Title typeface: Pretendard (SIL OFL 1.1, bundled in Vanta/Fonts). Font.custom falls back to system if a file is missing.
+enum Pro: String {
+    case medium = "Pretendard-Medium", semibold = "Pretendard-SemiBold", extrabold = "Pretendard-ExtraBold"
+    func font(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font { .custom(rawValue, size: size, relativeTo: style) }
+}
+
+enum Brand {
+    // The one signature color: progress, the active tab, the subscribe state. Everything else is black, white and system grays.
+    static let accent = Color(red: 0.55, green: 0.62, blue: 1.0)
+}
+
+func timeString(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "0:00" }
+    let s = Int(seconds)
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}
+
+/// A YouTube video id from a pasted link ("youtu.be/…", "watch?v=…", "shorts/…") (a bare 11-letter word is a search, not an id).
+func videoID(from text: String) -> String? {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let re = try! NSRegularExpression(pattern: #"^(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})"#)
+    guard let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+    guard let r = Range(m.range(at: 1), in: t) else { return nil }
+    return String(t[r])
+}

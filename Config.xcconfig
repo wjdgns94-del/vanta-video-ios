@@ -1,0 +1,4 @@
+// Optional endpoint for failure signals, written only by CI or by hand and never committed (see Signals.swift).
+// Format: SIGNAL_URL = https:/$()/ntfy.sh/your-topic   ($() keeps xcconfig from reading // as a comment)
+SIGNAL_URL =
+#include? "Secrets.xcconfig"

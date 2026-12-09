@@ -1,0 +1,99 @@
+// Runs inside m.youtube.com's watch page (injected at document start by PlayerEngine.swift).
+// Shows only the <video> (fills the web view), hides/skips ads, keeps playing, and reports to the app via window.webkit.messageHandlers.yt.
+// shortcut: relies on YouTube's player markup (.ad-showing, skip-button classes). When YouTube changes it, the app sends an
+// ad_leak / ad_seen signal (see Signals.swift); update the selectors here and bump REV.
+(function () {
+  var REV = 1;
+  if (window.__vanta || location.protocol === 'about:') return;
+  window.__vanta = 1;
+  function post(o) { try { window.webkit.messageHandlers.yt.postMessage(o); } catch (e) {} }
+  try {
+    Object.defineProperty(document, 'hidden', { get: function () { return false; } });
+    Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; } });
+  } catch (e) {}
+  document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); }, true);
+
+  // Only the video is visible and it fills the view; the app draws every control and the ad cover.
+  var s = document.createElement('style');
+  s.textContent = 'html,body,body *{visibility:hidden!important}html,body{background:#000!important;overflow:hidden!important}' +
+    'video{visibility:visible!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;' +
+    'object-fit:contain!important;background:#000!important;z-index:2147483647!important}';
+  // At document start there is no <html> yet (Afterglow's copy of this line threw here and killed the whole script).
+  function addStyle() { var r = document.head || document.documentElement; if (r && !s.parentNode) r.appendChild(s); return !!s.parentNode; }
+  if (!addStyle()) { var mo = new MutationObserver(function () { if (addStyle()) mo.disconnect(); }); mo.observe(document, { childList: true, subtree: true }); }
+
+  var AD = '.ad-showing,.ad-interrupting';
+  var SKIP = '.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button';
+  var userPaused = false, lastS = -1, muted = false, waited = 0, ended = false, reported = false, stuck = 0, lastT = -1;
+  var inAd = false, adMs = 0, leakSent = false;
+
+  function vid() { return document.querySelector('video'); }
+  // Short, search-term-free description of the page so a repair can see what changed.
+  function snap() {
+    var p = document.querySelector('.html5-video-player,#player,#movie_player') || document.body;
+    var cls = {};
+    if (p) [p].concat([].slice.call(p.querySelectorAll('[class*="ad"],[class*="Ad"]')).slice(0, 40)).forEach(function (n) {
+      String(n.className).split(/\s+/).forEach(function (c) { if (/ad/i.test(c)) cls[c] = 1; });
+    });
+    var v = vid();
+    return {
+      rev: REV, url: location.pathname, title: (document.title || '').slice(0, 40),
+      text: (document.body ? document.body.innerText.slice(0, 120).replace(/\s+/g, ' ') : ''),
+      video: !!v, ready: v ? v.readyState : -1, adClasses: Object.keys(cls).slice(0, 14).join(' '),
+      skipBtn: !!document.querySelector(SKIP), playerClass: p && p.className ? String(p.className).slice(0, 80) : ''
+    };
+  }
+  function fail(code) {
+    if (reported) return; reported = true;
+    post({ e: 'diag', v: snap() }); post({ e: 'error', v: code });
+  }
+  window.vanta = {
+    play: function () { userPaused = false; var v = vid(); if (v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } },
+    pause: function () { userPaused = true; var v = vid(); if (v) v.pause(); },
+    seek: function (t) { var v = vid(); if (v) v.currentTime = t; },
+    rate: function (r) { var v = vid(); if (v) v.playbackRate = r; },
+    pip: function () { var v = vid(); if (v && v.webkitSetPresentationMode) v.webkitSetPresentationMode('picture-in-picture'); },
+    snap: snap
+  };
+  function meta() {
+    var r = window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails, m = document.querySelector('meta[itemprop="channelId"]');
+    var id = (r && r.channelId) || (m && m.content);
+    if (id) post({ e: 'meta', c: id, a: (r && r.author) || '', t: (r && r.title) || '' });
+    return !!id;
+  }
+  post({ e: 'hello', v: REV });
+  var metaTries = 0;
+  function state(x) { if (x !== lastS) { lastS = x; post({ e: 'state', v: x }); } }
+  // Stop YouTube's own autoplay-next: tell the app, then leave the page.
+  document.addEventListener('ended', function (e) {
+    if (e.target && e.target.tagName === 'VIDEO' && !ended) { ended = true; state(0); location.href = 'about:blank'; }
+  }, true);
+
+  setInterval(function () {
+    var v = vid();
+    if (!v) {
+      waited += 0.3;
+      if (waited > 12) fail(/bot|봇|Sign in|로그인/i.test(document.body ? document.body.innerText : '') ? 151 : 150);
+      return;
+    }
+    if (metaTries >= 0 && ++metaTries < 40) { if (meta()) metaTries = -1; }
+    if (document.querySelector(AD)) {
+      if (!inAd) { inAd = true; adMs = 0; leakSent = false; post({ e: 'ad', v: 1 }); post({ e: 'sig', k: 'ad_seen' }); }
+      adMs += 300;
+      var b = document.querySelector(SKIP);
+      if (b) b.click();
+      v.muted = true; muted = true;
+      if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
+      // An ad that survives skipping for 8 s means the markup changed: tell the app once.
+      if (adMs > 8000 && !leakSent) { leakSent = true; post({ e: 'sig', k: 'ad_leak', d: snap() }); }
+      state(3); return;
+    }
+    if (inAd) { inAd = false; post({ e: 'ad', v: 0 }); }
+    if (muted) { v.muted = false; muted = false; }
+    if (v.muted && !userPaused) { v.muted = false; v.volume = 1; var u = document.querySelector('.ytp-unmute'); if (u) u.click(); }
+    if (v.paused && !userPaused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+    state(v.paused ? (userPaused ? 2 : 3) : (v.readyState < 3 ? 3 : 1));
+    if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; } else if (!userPaused) { stuck += 0.3; if (stuck > 10) fail(152); }
+    post({ e: 'tick', t: v.currentTime, d: v.duration, m: v.muted, w: v.videoWidth, h: v.videoHeight });
+  }, 300);
+})();
