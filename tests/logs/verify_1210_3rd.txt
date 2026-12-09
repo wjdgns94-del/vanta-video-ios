@@ -1,4 +1,4 @@
-PASS search page: ytInitialData parses, 12 videoRenderer
+PASS search page: ytInitialData parses, 13 videoRenderer
 PASS search cards: videoId, title.runs, ownerText.runs
 PASS search cards: channel id from ownerText browseEndpoint
 PASS channel feed: 15 entries with id, date, views
@@ -26,7 +26,7 @@ PASS font Pretendard-SemiBold bundled and listed
 PASS font Pretendard-ExtraBold bundled and listed
 PASS signal auth_fail documented in Signals.swift
 PASS signal feed_fail documented in Signals.swift
-FAIL signal debug_video_snap documented in Signals.swift
+PASS signal debug_video_snap documented in Signals.swift
 PASS signal play_fail documented in Signals.swift
 PASS signal embed_fallback documented in Signals.swift
 PASS signal play_gave_up documented in Signals.swift

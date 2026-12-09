@@ -3,10 +3,10 @@ import UIKit
 
 /// Failure signals for the repair loop. Format "vanta.signal.v1", one JSON object per line:
 ///   schema, ts (ISO8601 UTC), kind, app_ver, build, ios, device, script_rev, stage ("watch"|"embed"|"app"), code (Int|null), video_id (String|null), detail ({String:String}, no search terms)
-/// kinds: play_fail (code 150 page never opened a player, 151 bot/sign-in check, 152 stuck, 153 web engine died, 154 muted, 100/101/2/5 embed errors),
+/// kinds: play_fail (code 150 page never opened a player, 151 bot/sign-in check, 152 stuck, 153 web engine died, 154 muted, 100/101/2/5 embed errors; the official player's own errors are 1000 + its code),
 ///        play_gave_up (every path failed), embed_fallback (watch page failed, ads can't be hidden in the embed),
 ///        ad_leak (an ad survived skipping for 8 s), ad_seen (an ad appeared and was skipped; at most once a day), rules_compile_fail,
-///        script_not_injected (page loaded, no hello from player.js), auth_fail (Google sign-in or sync failed; detail.step sign_in|refresh|sync), search_parse_fail, feed_fail (every channel feed failed).
+///        script_not_injected (page loaded, no hello from player.js), auth_fail (Google sign-in or sync failed; detail.step sign_in|refresh|sync), search_parse_fail, feed_fail (every channel feed failed), debug_video_snap (debug builds only: size of the watch page's video).
 /// Every signal is kept in Documents/signals.jsonl (private to the app: no Files-app sharing; Settings > 최근 신호 기록 shows it) and, if Info.plist SignalEndpoint is set, POSTed as that JSON body.
 /// The endpoint is empty by default: no key and no server ship with the app. Unsent signals wait in UserDefaults and retry on the next signal or launch.
 @MainActor
