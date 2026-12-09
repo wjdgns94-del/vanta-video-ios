@@ -27,6 +27,8 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
     init(library: LibraryStore) {
         self.library = library
         super.init()
+        // UserDefaults is wiped when the app is deleted but the Keychain is not: no marker = fresh install, so drop any token left behind.
+        if !UserDefaults.standard.bool(forKey: "vanta.installed") { Keychain.delete(Self.tokenKey); UserDefaults.standard.set(true, forKey: "vanta.installed") }
         signedIn = Keychain.get(Self.tokenKey) != nil
         name = UserDefaults.standard.string(forKey: "vanta.google.name")
         lastSync = UserDefaults.standard.object(forKey: "vanta.google.sync") as? Date
@@ -230,12 +232,12 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     // MARK: parsing + helpers
     private static func video(playlistItem it: [String: Any]) -> Video? {
-        guard let sn = it["snippet"] as? [String: Any], let id = (sn["resourceId"] as? [String: Any])?["videoId"] as? String, let title = sn["title"] as? String,
+        guard let sn = it["snippet"] as? [String: Any], let id = (sn["resourceId"] as? [String: Any])?["videoId"] as? String, isVideoID(id), let title = sn["title"] as? String,
               title != "Private video", title != "Deleted video" else { return nil }
         return Video(id: id, title: title, channelName: sn["videoOwnerChannelTitle"] as? String ?? "", channelID: sn["videoOwnerChannelId"] as? String)
     }
     private static func video(videoItem it: [String: Any]) -> Video? {
-        guard let id = it["id"] as? String, let sn = it["snippet"] as? [String: Any], let title = sn["title"] as? String else { return nil }
+        guard let id = it["id"] as? String, isVideoID(id), let sn = it["snippet"] as? [String: Any], let title = sn["title"] as? String else { return nil }
         let iso = (it["contentDetails"] as? [String: Any])?["duration"] as? String
         return Video(id: id, title: title, channelName: sn["channelTitle"] as? String ?? "", channelID: sn["channelId"] as? String,
                      duration: iso.flatMap { isoDuration($0) })

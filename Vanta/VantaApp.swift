@@ -33,7 +33,9 @@ struct RootView: View {
             guard mode >= 2 else { return }
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             guard let v = player.library.feed.first else { return }
-            if mode == 5 { player.play(v, in: player.library.feed); player.expanded = true } else { player.demoPlayer(v, list: player.library.feed, mode: mode) }
+            if mode == 5 { player.play(v, in: player.library.feed); player.expanded = true }
+            else if mode == 6 { player.demoPlayer(v, list: player.library.feed, mode: 2); player.expanded = false } // mini player over the tab bar
+            else { player.demoPlayer(v, list: player.library.feed, mode: mode) }
         }
         #endif
     }

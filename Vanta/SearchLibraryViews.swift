@@ -32,7 +32,11 @@ struct SearchView: View {
             .onSubmit(of: .search) { Task { await run(text) } }
             .onChange(of: text) { _, new in if new.isEmpty { state = 0; results = [] } }
             #if DEBUG
-            .task { if let q = UserDefaults.standard.string(forKey: "vanta.query"), text.isEmpty { text = q; await run(q) } } // simulator screenshots
+            .task { // simulator screenshots: "vanta-empty" shows the no-results screen without a network call
+                guard let q = UserDefaults.standard.string(forKey: "vanta.query"), text.isEmpty else { return }
+                text = q
+                if q == "vanta-empty" { state = 2; results = [] } else { await run(q) }
+            }
             #endif
         }
     }
@@ -90,6 +94,7 @@ struct LibraryView: View {
     @EnvironmentObject var lib: LibraryStore
     @State private var newName = ""
     @State private var naming = false
+    @State private var openSettings = false // only the simulator-screenshot run sets this from outside
 
     var body: some View {
         NavigationStack {
@@ -138,6 +143,10 @@ struct LibraryView: View {
             .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
             .navigationTitle("보관함")
             .navigationDestination(for: UUID.self) { PlaylistView(id: $0) }
+            .navigationDestination(isPresented: $openSettings) { SettingsView() }
+            #if DEBUG
+            .task { if UserDefaults.standard.bool(forKey: "vanta.openSettings") { try? await Task.sleep(nanoseconds: 3_000_000_000); openSettings = true } }
+            #endif
             .alert("새 재생목록", isPresented: $naming) {
                 TextField("이름", text: $newName)
                 Button("만들기") { lib.createPlaylist(name: newName) }
@@ -304,11 +313,11 @@ struct LogView: View {
 /// Settings block: sign in with Google (official sign-in sheet), sync, sign out.
 struct AccountSection: View {
     @EnvironmentObject var account: AccountStore
-    var body: some View {
+    // Sign-in is off until a Google client ID is configured: then the block is not shown at all (no developer wording for the user).
+    @ViewBuilder var body: some View {
+        if account.available {
         Section {
-            if !account.available {
-                Label("로그인 설정(클라이언트 ID)이 아직 없어요", systemImage: "person.crop.circle.badge.exclamationmark").foregroundStyle(.secondary)
-            } else if account.signedIn {
+            if account.signedIn {
                 LabeledContent("계정", value: account.name ?? "연결됨")
                 if let d = account.lastSync { LabeledContent("마지막 동기화", value: d.formatted(date: .abbreviated, time: .shortened)) }
                 Button { Task { await account.sync() } } label: { Label(account.busy ? "동기화 중…" : "지금 동기화", systemImage: "arrow.triangle.2.circlepath") }.disabled(account.busy)
@@ -319,6 +328,7 @@ struct AccountSection: View {
             if let m = account.message { Text(m).font(.footnote).foregroundStyle(.red) }
         } header: { Text("내 유튜브 계정") } footer: {
             Text("구글 공식 로그인 창으로 로그인해요. 구독 채널·재생목록·좋아요 표시한 영상을 가져오고, 구독·좋아요는 계정에도 반영돼요. 맞춤 추천과 시청 기록은 유튜브가 제공하지 않아요.")
+        }
         }
     }
 }

@@ -5,6 +5,7 @@ struct HomeView: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @AppStorage("vanta.tab") private var tab = 0
+    @State private var openChannel: Channel? // only the simulator-screenshot run sets this from outside
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,10 @@ struct HomeView: View {
             .refreshable { await lib.refreshFeed() }
             .navigationTitle("홈")
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
+            .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
+            #if DEBUG
+            .task { if UserDefaults.standard.bool(forKey: "vanta.openChannel") { try? await Task.sleep(nanoseconds: 6_000_000_000); openChannel = lib.subs.first } }
+            #endif
             .task { if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() } }
         }
     }

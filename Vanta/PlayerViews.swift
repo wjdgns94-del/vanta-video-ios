@@ -11,9 +11,10 @@ struct PlayerLayer: View {
     @State private var drag: CGFloat = 0
 
     var body: some View {
+        // The reader keeps the safe area (so `safe` holds the real notch / home-bar insets); the content below is laid out on the whole screen and moved back by `safe`.
         GeometryReader { o in
             let safe = o.safeAreaInsets
-            let W = o.size.width, H = o.size.height // the reader ignores the safe area, so this is the whole screen and `safe` the real insets
+            let W = o.size.width + safe.leading + safe.trailing, H = o.size.height + safe.top + safe.bottom
             let landscape = W > H && W < 1000 // iPad keeps the portrait-style page at any rotation
             let full = player.expanded
             let vw: CGFloat = full ? W : 104
@@ -22,7 +23,7 @@ struct PlayerLayer: View {
             let vh: CGFloat = full ? fullH : 58.5
             let vx: CGFloat = full ? 0 : 12 + safe.leading
             let fullY: CGFloat = landscape ? 0 : safe.top
-            let miniY: CGFloat = H - safe.bottom - 49 - 74.5 // above the tab bar: 8 + 58.5 + 8 gap
+            let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 - 10 // sits 10 pt above the real tab bar (or the home bar when there is none, e.g. iPad's top tab bar)
             let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
@@ -38,7 +39,8 @@ struct PlayerLayer: View {
                         if player.demoStill, let v = player.current { Thumb(video: v, hq: true).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
                         #endif
                         if player.adActive { adCover(small: !full) }
-                        if full { controls(W: W, landscape: landscape, safeTop: landscape ? max(safe.top, 12) : 0) }
+                        if player.path == .failed && !full { ZStack { Color.black; Image(systemName: "exclamationmark.triangle").foregroundStyle(.white.opacity(0.7)) } }
+                        if full { controls(landscape: landscape, safe: safe) }
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
@@ -52,14 +54,23 @@ struct PlayerLayer: View {
                 }
             }
             .frame(width: W, height: H, alignment: .topLeading)
+            .offset(x: -safe.leading, y: -safe.top)
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: player.expanded)
             .allowsHitTesting(player.current != nil)
         }
-        .ignoresSafeArea()
         .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
         .onChange(of: player.isPlaying) { _, _ in kick() }
         .onChange(of: player.current) { _, _ in showControls = true; kick() }
         .statusBarHidden(player.expanded && player.current != nil && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
+    }
+
+    /// Top edge of the tab bar when it sits in the lower half of the window; nil when there is none there (hidden, or on top as on iPad).
+    private static func tabBarTop(below y: CGFloat) -> CGFloat? {
+        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
+        func find(_ v: UIView) -> UITabBar? { if let b = v as? UITabBar { return b }; for s in v.subviews { if let b = find(s) { return b } }; return nil }
+        guard let bar = find(w), !bar.isHidden else { return nil }
+        let top = bar.convert(bar.bounds, to: w).minY
+        return top > y ? top : nil
     }
 
     // MARK: pieces
@@ -81,7 +92,8 @@ struct PlayerLayer: View {
         hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false } } }
     }
 
-    @ViewBuilder private func controls(W: CGFloat, landscape: Bool, safeTop: CGFloat) -> some View {
+    @ViewBuilder private func controls(landscape: Bool, safe: EdgeInsets) -> some View {
+        let safeTop: CGFloat = landscape ? max(safe.top, 12) : 0
         ZStack {
             if player.path == .failed { failureView }
             else if player.path == .embed && showControls {
@@ -117,18 +129,23 @@ struct PlayerLayer: View {
                 if player.isLoading && player.isPlaying == false && player.position < 0.5 { ProgressView().tint(.white).controlSize(.large) }
             }
         }
+        .padding(.leading, landscape ? safe.leading : 0).padding(.trailing, landscape ? safe.trailing : 0) // keep controls out from under the notch side
         .tint(.white)
     }
 
     private var failureView: some View {
         ZStack {
             Color.black.opacity(0.88)
-            VStack(spacing: 12) {
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 28)).foregroundStyle(.white.opacity(0.8))
+            VStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 22)).foregroundStyle(.white.opacity(0.8)).accessibilityHidden(true)
                 Text(player.failure ?? "재생하지 못했어요").font(Pro.semibold.font(15)).foregroundStyle(.white).multilineTextAlignment(.center)
-                Text("점검 신호를 남겼어요.").font(Pro.medium.font(12)).foregroundStyle(.white.opacity(0.6))
-                Button("다시 시도") { player.retry() }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-            }.padding(20)
+                Text("잠시 뒤 다시 시도하거나 다른 영상을 골라 보세요.").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button("다시 시도") { player.retry() }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).frame(minHeight: 44)
+                    Button("닫기") { player.close() }.buttonStyle(.bordered).tint(.white).frame(minHeight: 44)
+                }
+            }.padding(12)
+            VStack { HStack { roundButton("chevron.down", label: "작게") { player.expanded = false }; Spacer() }.padding(.horizontal, 12).padding(.top, 8); Spacer() }
         }
     }
 
@@ -158,9 +175,9 @@ struct PlayerLayer: View {
                 Text(player.current?.channelName ?? "").font(Pro.medium.font(12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            Button { player.toggle() } label: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 20)).frame(width: 40, height: 40) }
-                .accessibilityLabel(player.isPlaying ? "일시정지" : "재생")
-            Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 40).foregroundStyle(.secondary) }
+            Button { player.toggle() } label: { Image(systemName: player.path == .failed ? "arrow.clockwise" : player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 20)).frame(width: 44, height: 44) }
+                .accessibilityLabel(player.path == .failed ? "다시 시도" : player.isPlaying ? "일시정지" : "재생")
+            Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).foregroundStyle(.secondary) }
                 .accessibilityLabel("닫기")
         }
         .foregroundStyle(.primary)
@@ -214,7 +231,7 @@ struct PlayerLayer: View {
     }
     private func chipLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
         Label(text, systemImage: symbol).font(Pro.semibold.font(14)).foregroundStyle(on ? Brand.accent : .primary)
-            .padding(.horizontal, 14).padding(.vertical, 9).background(Color.white.opacity(0.1), in: Capsule())
+            .padding(.horizontal, 14).frame(minHeight: 44).background(Color.white.opacity(0.1), in: Capsule()).contentShape(Capsule())
     }
 }
 
@@ -224,7 +241,7 @@ struct AddChip: View {
     var body: some View {
         Button { open = true } label: {
             Label("재생목록", systemImage: "text.badge.plus").font(Pro.semibold.font(14)).foregroundStyle(.primary)
-                .padding(.horizontal, 14).padding(.vertical, 9).background(Color.white.opacity(0.1), in: Capsule())
+                .padding(.horizontal, 14).frame(minHeight: 44).background(Color.white.opacity(0.1), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sheet(isPresented: $open) { AddToPlaylistSheet(video: video) }
@@ -251,7 +268,7 @@ struct Scrubber: View {
                     .onEnded { v in player.seek(to: min(1, max(0, v.location.x / g.size.width)) * dur); dragging = nil })
                 .animation(.snappy(duration: 0.15), value: dragging == nil)
             }
-            .frame(height: 24)
+            .frame(height: 40)
             HStack {
                 Text(timeString(pos)).font(.system(size: 12, weight: .medium).monospacedDigit())
                 Spacer()

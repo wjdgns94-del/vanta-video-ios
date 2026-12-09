@@ -130,7 +130,7 @@ struct VideoRow: View {
                     Text(video.title).font(Pro.semibold.font(15, relativeTo: .subheadline)).lineLimit(3).multilineTextAlignment(.leading)
                         .foregroundStyle(isCurrent ? Brand.accent : .primary)
                     Text(video.channelName).font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).lineLimit(1)
-                    if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.tertiary).lineLimit(1) }
+                    if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.secondary).lineLimit(1) } // the dimmest gray was about 2:1 on black
                 }
                 Spacer(minLength: 0)
             }
@@ -148,9 +148,9 @@ struct SubscribeButton: View {
     var body: some View {
         let on = lib.isSubscribed(channel.id)
         Button { withAnimation(.snappy) { lib.toggleSub(channel) } } label: {
-            Text(on ? "구독 중" : "구독").font(Pro.semibold.font(14)).padding(.horizontal, 16).padding(.vertical, 8)
+            Text(on ? "구독 중" : "구독").font(Pro.semibold.font(14)).padding(.horizontal, 16).frame(minHeight: 44)
                 .foregroundStyle(on ? Color.secondary : Color.black)
-                .background(on ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(Color.white), in: Capsule())
+                .background(on ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(Color.white), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sensoryFeedback(.success, trigger: on)

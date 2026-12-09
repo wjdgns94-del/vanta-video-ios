@@ -44,7 +44,7 @@ enum SearchService {
         func walk(_ o: Any) {
             if let d = o as? [String: Any] {
                 for (k, v) in d.sorted(by: { $0.key < $1.key }) where k != "videoRenderer" && k != "channelRenderer" { walk(v) } // order below
-                if let r = d["videoRenderer"] as? [String: Any], let id = r["videoId"] as? String, id.count == 11, seen.insert(id).inserted {
+                if let r = d["videoRenderer"] as? [String: Any], let id = r["videoId"] as? String, isVideoID(id), seen.insert(id).inserted {
                     let owner = ((r["ownerText"] as? [String: Any])?["runs"] as? [[String: Any]])?.first
                     let cid = ((owner?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String
                     out.append(.video(Video(id: id, title: text(r["title"]) ?? "", channelName: text(r["ownerText"]) ?? "", channelID: cid,
@@ -109,7 +109,7 @@ private final class FeedParser: NSObject, XMLParserDelegate {
         case "name" where parent == "author": cur?.channelName = buf
         case "published": cur?.date = Self.iso.date(from: buf)
         case "entry":
-            if var v = cur, !v.id.isEmpty, !isShort {
+            if var v = cur, isVideoID(v.id), !isShort {
                 v.views = views.map { "조회수 " + koCount($0) + "회" }
                 videos.append(v)
             }

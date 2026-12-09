@@ -17,7 +17,8 @@ struct Video: Codable, Identifiable, Hashable {
     // hq720 is sharp but missing on old videos; Thumb falls back to mq.
     var thumbHQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg") }
     var thumbMQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
-    var shareURL: URL { URL(string: "https://youtu.be/\(id)")! }
+    var shareURL: URL { isVideoID(id) ? URL(string: "https://youtu.be/\(id)") ?? Self.home : Self.home }
+    private static let home = URL(string: "https://www.youtube.com")!
 
     /// "조회수 1.2만회 · 3일 전" from whatever this source knows.
     var meta: String {
@@ -65,6 +66,9 @@ enum Brand {
     // The one signature color: progress, the active tab, the subscribe state. Everything else is black, white and system grays.
     static let accent = Color(red: 0.55, green: 0.62, blue: 1.0)
 }
+
+/// The only shape a YouTube video id has. Anything else never becomes a URL or a player page.
+func isVideoID(_ s: String) -> Bool { s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil }
 
 func timeString(_ seconds: Double) -> String {
     guard seconds.isFinite, seconds > 0 else { return "0:00" }

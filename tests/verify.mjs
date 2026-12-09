@@ -34,7 +34,8 @@ for (const k of ['play_fail', 'play_gave_up', 'embed_fallback', 'ad_leak', 'ad_s
   ok(new RegExp(`["']${k}["']`).test(swift + src['player.js']), `signal kind emitted somewhere: ${k}`);
 const yml = readFileSync('project.yml', 'utf8'), bid = /PRODUCT_BUNDLE_IDENTIFIER: (\S+)/.exec(yml)[1];
 for (const f of readdirSync('.github/workflows')) ok(readFileSync('.github/workflows/' + f, 'utf8').includes(bid) || f.startsWith('simulator'), `${f} knows the bundle id ${bid}`);
-ok(/UIBackgroundModes:\s*\n\s*- audio/.test(yml) && /UIFileSharingEnabled: true/.test(yml) && /SignalEndpoint/.test(yml), 'project.yml: background audio, Files-visible signals, SignalEndpoint');
+ok(/UIBackgroundModes:\s*\n\s*- audio/.test(yml) && /SignalEndpoint/.test(yml), 'project.yml: background audio, SignalEndpoint');
+ok(!/UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace/.test(yml), 'project.yml: app folder is not shared to the Files app (signals.jsonl holds video ids and titles)');
 // fonts named in code exist in the bundle
 for (const n of [...swift.matchAll(/"(Pretendard-[A-Za-z]+)"/g)].map(m => m[1])) ok(readdirSync('Vanta/Fonts').includes(n + '.otf') && yml.includes(n + '.otf'), `font ${n} bundled and listed`);
 // Swift: every `Signals.send("kind"` in docs table
@@ -54,5 +55,21 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(!/customUserAgent|WKWebView|client_secret/.test(a), 'sign-in never uses a web view, user-agent trick or client secret');
   ok(/GoogleClientID/.test(a) && /GOOGLE_CLIENT_ID/.test(readFileSync('project.yml', 'utf8')) && /GOOGLE_CLIENT_ID/.test(readFileSync('Config.xcconfig', 'utf8')), 'client id comes from one xcconfig line');
   ok(/kSecClassGenericPassword/.test(a), 'refresh token is kept in the Keychain');
+}
+// Security review fixes (1210)
+{
+  const e = src['PlayerEngine.swift'], js = src['player.js'].split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+  ok(/WKContentWorld\.world/.test(e) && /contentWorld: Self\.world, name: "yt"/.test(e) && !/\.add\(WeakHandler\(self\), name: "yt"\)/.test(e), 'the "yt" channel and player.js live in an isolated content world, not the page world');
+  ok(!/targetFrame\?\.isMainFrame \?\? true/.test(e) && /url\.scheme == "https"/.test(e), 'navigation rules apply to sub-frames too, https only');
+  ok(/frameInfo\.isMainFrame/.test(e), 'messages from sub-frames are dropped');
+  ok(!/ytInitialPlayerResponse|__vanta\s*=\s*1.*page/.test(js), 'player.js does not read page-world globals (isolated world cannot)');
+  ok(/isVideoID\(v\.id\)/.test(src['Services.swift']) && /isVideoID\(id\)/.test(src['Account.swift']) && !/youtu\.be[^\n]*\)!/.test(src['Models.swift']), 'video ids are checked before use; shareURL has no force unwrap');
+  ok(/vanta\.installed/.test(src['Account.swift']), 'Keychain token is dropped on a fresh install');
+  ok(!/\.ignoresSafeArea\(\)\s*\n\s*\.sheet/.test(src['PlayerViews.swift']), 'player layer keeps the safe area (insets are real, video sits below the Dynamic Island)');
+  ok(!/\.tertiary/.test(swift), 'no .tertiary text (about 2:1 on black)');
+  for (const f of readdirSync('.github/workflows')) for (const m of readFileSync('.github/workflows/' + f, 'utf8').matchAll(/uses:\s*(\S+)@(\S+)/g)) ok(/^[0-9a-f]{40}$/.test(m[2]), `${f}: ${m[1]} is pinned to a commit`);
+  const tf = readFileSync('.github/workflows/testflight.yml', 'utf8');
+  ok(tf.indexOf('setup-xcode') < tf.indexOf('Install App Store Connect API key'), 'testflight: third-party actions run before the private key is written to disk');
+  ok(/Close|닫기/.test(src['PlayerViews.swift']) && /failureView/.test(src['PlayerViews.swift']) && !/점검 신호를 남겼어요/.test(src['PlayerViews.swift']), 'failure screen has close + small buttons, no internal wording');
 }
 process.exit(fail ? 1 : 0);

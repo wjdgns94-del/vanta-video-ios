@@ -1,4 +1,5 @@
-// Runs inside m.youtube.com's watch page (injected at document start by PlayerEngine.swift).
+// Runs inside m.youtube.com's watch page (injected at document start by PlayerEngine.swift) in its own isolated content world:
+// the page's scripts cannot see window.vanta or the "yt" message channel. It shares the DOM but not the page's JS globals.
 // Shows only the <video> (fills the web view), hides/skips ads, keeps playing, and reports to the app via window.webkit.messageHandlers.yt.
 // shortcut: relies on YouTube's player markup (.ad-showing, skip-button classes). When YouTube changes it, the app sends an
 // ad_leak / ad_seen signal (see Signals.swift); update the selectors here and bump REV.
@@ -7,11 +8,7 @@
   if (window.__vanta || location.protocol === 'about:') return;
   window.__vanta = 1;
   function post(o) { try { window.webkit.messageHandlers.yt.postMessage(o); } catch (e) {} }
-  try {
-    Object.defineProperty(document, 'hidden', { get: function () { return false; } });
-    Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; } });
-  } catch (e) {}
-  document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); }, true);
+  // (keeping the page "visible" in the background is done by a tiny page-world script in PlayerEngine.swift)
 
   // Only the video is visible and it fills the view; the app draws every control and the ad cover.
   var s = document.createElement('style');
@@ -56,9 +53,11 @@
     snap: snap
   };
   function meta() {
-    var r = window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails, m = document.querySelector('meta[itemprop="channelId"]');
-    var id = (r && r.channelId) || (m && m.content);
-    if (id) post({ e: 'meta', c: id, a: (r && r.author) || '', t: (r && r.title) || '' });
+    // From the DOM only: the page's own JS variables (ytInitialPlayerResponse) are not visible from this world.
+    var m = document.querySelector('meta[itemprop="channelId"]'), id = m && m.content;
+    if (!id) { var h = document.querySelector('a[href^="/channel/UC"]'); id = h && ((/\/channel\/(UC[\w-]{22})/.exec(h.getAttribute('href')) || [])[1]); }
+    var n = document.querySelector('[itemprop="author"] [itemprop="name"]'), t = document.querySelector('meta[property="og:title"]');
+    if (id) post({ e: 'meta', c: id, a: (n && (n.content || n.textContent)) || '', t: (t && t.content) || '' });
     return !!id;
   }
   post({ e: 'hello', v: REV });

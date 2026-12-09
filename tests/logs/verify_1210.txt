@@ -1,0 +1,54 @@
+PASS search page: ytInitialData parses, 18 videoRenderer
+PASS search cards: videoId, title.runs, ownerText.runs
+PASS search cards: channel id from ownerText browseEndpoint
+PASS channel feed: 15 entries with id, date, views
+PASS channel feed: shorts links are distinguishable (/shorts/)
+PASS no Data API / youtubei / key outside Account.swift (the Google sign-in file)
+PASS ad blocking: content rules + in-page hide/skip
+PASS script rev matches in player.js and PlayerEngine.swift
+PASS player.js does not touch <html> at document start (it is null there)
+PASS signal kind emitted somewhere: play_fail
+PASS signal kind emitted somewhere: play_gave_up
+PASS signal kind emitted somewhere: embed_fallback
+PASS signal kind emitted somewhere: ad_leak
+PASS signal kind emitted somewhere: ad_seen
+PASS signal kind emitted somewhere: rules_compile_fail
+PASS signal kind emitted somewhere: script_not_injected
+PASS signal kind emitted somewhere: search_parse_fail
+PASS signal kind emitted somewhere: feed_fail
+PASS signal kind emitted somewhere: auth_fail
+PASS simulator-shots.yml knows the bundle id app.vantaplayer.client
+PASS testflight.yml knows the bundle id app.vantaplayer.client
+PASS project.yml: background audio, SignalEndpoint
+PASS project.yml: app folder is not shared to the Files app (signals.jsonl holds video ids and titles)
+PASS font Pretendard-Medium bundled and listed
+PASS font Pretendard-SemiBold bundled and listed
+PASS font Pretendard-ExtraBold bundled and listed
+PASS signal auth_fail documented in Signals.swift
+PASS signal feed_fail documented in Signals.swift
+PASS signal play_fail documented in Signals.swift
+PASS signal embed_fallback documented in Signals.swift
+PASS signal play_gave_up documented in Signals.swift
+PASS signal search_parse_fail documented in Signals.swift
+PASS csv sample has the 3 Takeout columns (Swift parser handles quotes)
+PASS sign-in uses the system sign-in sheet with PKCE
+PASS sign-in never uses a web view, user-agent trick or client secret
+PASS client id comes from one xcconfig line
+PASS refresh token is kept in the Keychain
+PASS the "yt" channel and player.js live in an isolated content world, not the page world
+PASS navigation rules apply to sub-frames too, https only
+PASS messages from sub-frames are dropped
+PASS player.js does not read page-world globals (isolated world cannot)
+PASS video ids are checked before use; shareURL has no force unwrap
+PASS Keychain token is dropped on a fresh install
+PASS player layer keeps the safe area (insets are real, video sits below the Dynamic Island)
+PASS no .tertiary text (about 2:1 on black)
+PASS simulator-shots.yml: actions/checkout is pinned to a commit
+PASS simulator-shots.yml: maxim-lobanov/setup-xcode is pinned to a commit
+PASS simulator-shots.yml: actions/upload-artifact is pinned to a commit
+PASS simulator-shots.yml: actions/upload-artifact is pinned to a commit
+PASS testflight.yml: actions/checkout is pinned to a commit
+PASS testflight.yml: maxim-lobanov/setup-xcode is pinned to a commit
+PASS testflight.yml: actions/upload-artifact is pinned to a commit
+PASS testflight: third-party actions run before the private key is written to disk
+PASS failure screen has close + small buttons, no internal wording

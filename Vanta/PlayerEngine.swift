@@ -23,6 +23,11 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
 
     static let idPattern = try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{11}$")
     private static let allowedHosts = ["youtube.com", "google.com", "gstatic.com", "googlevideo.com", "ytimg.com"]
+    /// player.js and the "yt" message channel live in their own content world: scripts on YouTube's page (and ad frames) cannot see or call them.
+    private static let world = WKContentWorld.world(name: "vanta")
+    /// The only thing that has to run in the page's own world: keep the page from pausing itself when the app is in the background.
+    private static let pageScript = "try{Object.defineProperty(document,'hidden',{get:function(){return false}});Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'}})}catch(e){}document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation()},true);"
+    private static let channelPattern = try! NSRegularExpression(pattern: "^UC[A-Za-z0-9_-]{22}$")
     private static let safariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     private static let rules = #"""
@@ -42,11 +47,12 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         cfg.allowsPictureInPictureMediaPlayback = true
         cfg.userContentController = ucc
         let src = Bundle.main.url(forResource: "player", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        if let src { ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+        if let src { ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world)) }
+        ucc.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 220), configuration: cfg)
         super.init()
         if src == nil { Task { @MainActor [weak self] in self?.onSignal?("script_not_injected", ["why": "player.js missing from bundle"]) } }
-        ucc.add(WeakHandler(self), name: "yt")
+        ucc.add(WeakHandler(self), contentWorld: Self.world, name: "yt")
         webView.customUserAgent = Self.safariUA
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -73,25 +79,35 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         gotHello = false
         webView.load(URLRequest(url: URL(string: "https://m.youtube.com/watch?v=\(id)")!))
     }
-    func play() { webView.evaluateJavaScript("window.vanta&&vanta.play()") }
-    func pause() { webView.evaluateJavaScript("window.vanta&&vanta.pause()") }
+    private func run(_ js: String) { webView.evaluateJavaScript(js, in: nil, in: Self.world, completionHandler: nil) }
+    func play() { run("window.vanta&&vanta.play()") }
+    func pause() { run("window.vanta&&vanta.pause()") }
     func stop() { pendingID = nil; webView.load(URLRequest(url: URL(string: "about:blank")!)) }
     func seek(_ s: Double) {
         guard s.isFinite, s >= 0 else { return }
-        webView.evaluateJavaScript("window.vanta&&vanta.seek(\(s))")
+        run("window.vanta&&vanta.seek(\(s))")
     }
-    func setRate(_ r: Double) { webView.evaluateJavaScript("window.vanta&&vanta.rate(\(r))") }
-    func pip() { webView.evaluateJavaScript("window.vanta&&vanta.pip()") }
+    func setRate(_ r: Double) { run("window.vanta&&vanta.rate(\(r))") }
+    func pip() { run("window.vanta&&vanta.pip()") }
+    /// What the page looks like right now (title, first words, ad classes), for the failure signal. Always calls back, with [:] if the script is not there.
+    func snapshot(_ done: @escaping ([String: String]) -> Void) {
+        webView.evaluateJavaScript("window.vanta?vanta.snap():null", in: nil, in: Self.world) { r in
+            if case .success(let v) = r { done(Self.strings(v)) } else { done([:]) }
+        }
+    }
 
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard let b = m.body as? [String: Any], let e = b["e"] as? String else { return }
+        guard m.frameInfo.isMainFrame, m.frameInfo.securityOrigin.host.hasSuffix("youtube.com") || m.frameInfo.securityOrigin.host.isEmpty,
+              let b = m.body as? [String: Any], let e = b["e"] as? String else { return }
         switch e {
         case "hello": gotHello = true
         case "state": if let v = b["v"] as? Int { onState?(v) }
         case "error": if let v = b["v"] as? Int { onError?(v) }
         case "ad": onAd?((b["v"] as? Int) == 1)
         case "tick": if let t = b["t"] as? Double, let d = b["d"] as? Double { onTick?(t, d, b["m"] as? Bool ?? false) }
-        case "meta": if let c = b["c"] as? String { onMeta?(c, b["a"] as? String ?? "", b["t"] as? String ?? "") }
+        case "meta": if let c = b["c"] as? String, Self.channelPattern.firstMatch(in: c, range: NSRange(c.startIndex..., in: c)) != nil {
+            onMeta?(c, String((b["a"] as? String ?? "").prefix(120)), String((b["t"] as? String ?? "").prefix(200)))
+        }
         case "sig": if let k = b["k"] as? String { onSignal?(k, Self.strings(b["d"])) }
         case "diag": onDiag?(Self.strings(b["v"]))
         default: break
@@ -101,12 +117,12 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         (o as? [String: Any] ?? [:]).mapValues { "\($0)" }
     }
 
-    // Keep the web view on YouTube pages: link taps and other sites are refused, new windows are never opened.
+    // Keep the web view on YouTube/Google pages: link taps and other sites are refused (main frame and every sub-frame), new windows are never opened.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard a.targetFrame?.isMainFrame ?? true, let url = a.request.url else { decisionHandler(.allow); return }
-        if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
+        guard let url = a.request.url else { decisionHandler(.cancel); return }
+        if url.scheme == "about" { decisionHandler(.allow); return } // about:blank, about:srcdoc
         let host = url.host?.lowercased() ?? ""
-        let ok = Self.allowedHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+        let ok = url.scheme == "https" && Self.allowedHosts.contains { host == $0 || host.hasSuffix("." + $0) }
         decisionHandler(ok && a.navigationType != .linkActivated ? .allow : .cancel)
     }
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
@@ -136,6 +152,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
 @MainActor
 final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let webView: WKWebView
+    private static let world = WKContentWorld.world(name: "vanta-embed")
     var onState: ((Int) -> Void)?
     var onTick: ((Double, Double, Bool) -> Void)?
     var onError: ((Int) -> Void)?
@@ -147,7 +164,11 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         cfg.allowsPictureInPictureMediaPlayback = true
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 220), configuration: cfg)
         super.init()
-        cfg.userContentController.add(WeakHandler(self), name: "yt")
+        // The page script cannot reach the app directly (the player iframe is same-origin with it): it posts a window message, and this
+        // forwarder in an isolated world relays only messages that came from the page's own window.
+        let relay = "window.addEventListener('message',function(e){if(e.source!==window||!e.data||e.data.__vanta!==1)return;try{webkit.messageHandlers.yt.postMessage(e.data.m)}catch(x){}});"
+        cfg.userContentController.addUserScript(WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        cfg.userContentController.add(WeakHandler(self), contentWorld: Self.world, name: "yt")
         webView.navigationDelegate = self
         webView.isUserInteractionEnabled = false
         webView.scrollView.isScrollEnabled = false
@@ -160,7 +181,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         let html = """
         <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>html,body,#p{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style><body><div id=p></div>
         <script>
-        function post(o){try{webkit.messageHandlers.yt.postMessage(o)}catch(e){}}
+        function post(o){window.postMessage({__vanta:1,m:o},'*')}
         var pl;
         window.vanta={play:function(){pl&&pl.playVideo()},pause:function(){pl&&pl.pauseVideo()},seek:function(t){pl&&pl.seekTo(t,true)},rate:function(r){pl&&pl.setPlaybackRate(r)}};
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';tag.onerror=function(){post({e:'error',v:150})};document.head.appendChild(tag);
@@ -184,7 +205,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     func setRate(_ r: Double) { webView.evaluateJavaScript("window.vanta&&vanta.rate(\(r))") }
 
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard let b = m.body as? [String: Any], let e = b["e"] as? String else { return }
+        guard m.frameInfo.isMainFrame, let b = m.body as? [String: Any], let e = b["e"] as? String else { return }
         switch e {
         case "state": if let v = b["v"] as? Int { onState?(v) }
         case "error": if let v = b["v"] as? Int { onError?(v) }
@@ -193,9 +214,9 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         }
     }
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard a.targetFrame?.isMainFrame ?? true, let url = a.request.url else { decisionHandler(.allow); return }
+        guard let url = a.request.url else { decisionHandler(.cancel); return }
         let host = url.host?.lowercased() ?? ""
-        let ok = url.absoluteString == "about:blank" || host == "youtube.com" || host.hasSuffix(".youtube.com")
+        let ok = url.scheme == "about" || (url.scheme == "https" && (host == "youtube.com" || host.hasSuffix(".youtube.com")))
         decisionHandler(ok && a.navigationType != .linkActivated ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { onError?(153) }

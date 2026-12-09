@@ -24,14 +24,13 @@ targets:
       path: Vanta/Info.plist
       properties:
         CFBundleDisplayName: Vanta
+        CFBundleDevelopmentRegion: ko
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBlack
         UIUserInterfaceStyle: Dark
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
         SignalEndpoint: $(SIGNAL_URL)
         GoogleClientID: $(GOOGLE_CLIENT_ID)
         UIAppFonts:
