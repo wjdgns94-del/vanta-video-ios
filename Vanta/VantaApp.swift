@@ -12,16 +12,17 @@ struct VantaApp: App {
 
 struct RootView: View {
     @EnvironmentObject var player: PlayerStore
-    @AppStorage("vanta.tab") private var tab = 0
+    @AppStorage("vanta.tab") private var tab = 0 // 0 home, 2 library (as before), 3 Shorts, 4 subscriptions; 1 = the old search tab: opens search
     @State private var showIntro = true // once per launch
 
     var body: some View {
-        TabView(selection: $tab) {
-            HomeView().tabItem { Label("홈", systemImage: "play.rectangle.fill") }.tag(0)
-            SearchView().tabItem { Label("검색", systemImage: "magnifyingglass") }.tag(1)
-            LibraryView().tabItem { Label("보관함", systemImage: "square.stack.fill") }.tag(2)
+        TabView(selection: Binding(get: { tab == 1 ? 0 : tab }, set: { tab = $0 })) {
+            HomeView().tabItem { Label("홈", systemImage: "house.fill") }.tag(0)
+            ShortsTab().tabItem { Label("Shorts", systemImage: "play.square.stack.fill") }.tag(3)
+            SubscriptionsTab().tabItem { Label("구독", systemImage: "rectangle.stack.badge.play.fill") }.tag(4)
+            LibraryView().tabItem { Label("보관함", systemImage: "play.square.fill") }.tag(2)
         }
-        .tint(Brand.accent)
+        .tint(.white) // YouTube's own tab bar: the selected tab is white, not coloured
         .overlay { PlayerLayer() }
         .overlay { if showIntro { IntroView { showIntro = false } } }
         #if DEBUG
@@ -32,6 +33,11 @@ struct RootView: View {
             let mode = UserDefaults.standard.integer(forKey: "vanta.demo")
             guard mode >= 2 else { return }
             try? await Task.sleep(nanoseconds: 9_000_000_000)
+            if mode == 7 { // real Shorts: the first one picked from the demo channels' Shorts tabs, in the full-screen vertical player
+                await player.library.refreshShorts()
+                if let s = player.library.shorts.first { player.play(s, in: player.library.shorts); player.expanded = true }
+                return
+            }
             guard let v = player.library.feed.first else { return }
             if mode == 5 { // real playback; -vanta.video <id> plays that video instead of the first one in the feed
                 let id = UserDefaults.standard.string(forKey: "vanta.video") ?? ""

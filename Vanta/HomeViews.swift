@@ -1,30 +1,47 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// YouTube's top bar on every main tab: the app name on the left, search on the right (search opens as the next page, with a back arrow).
+struct TopBar: ViewModifier {
+    @Binding var search: Bool
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Text("Vanta").font(Pro.extrabold.font(21, relativeTo: .title3)).accessibilityAddTraits(.isHeader) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { search = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("검색")
+                }
+            }
+            .navigationDestination(isPresented: $search) { SearchView() }
+    }
+}
+extension View { func topBar(search: Binding<Bool>) -> some View { modifier(TopBar(search: search)) } }
+
 struct HomeView: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @AppStorage("vanta.tab") private var tab = 0
     @State private var openChannel: Channel? // only the simulator-screenshot run sets this from outside
-    @State private var shelf = 0 // 0 recommended, 1 subscriptions
+    @State private var search = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     if lib.subs.isEmpty && lib.history.isEmpty && lib.saved.isEmpty && lib.remote.isEmpty { welcome } else { content }
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
-            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended(); if shelf == 2 { await lib.refreshShorts() } }
-            .navigationTitle("홈")
+            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended() }
+            .topBar(search: $search)
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
+            .onAppear { if tab == 1 { tab = 0; search = true } } // -vanta.tab 1 (simulator captures) = the old search tab
             #if DEBUG
             .task { if UserDefaults.standard.bool(forKey: "vanta.openChannel") { try? await Task.sleep(nanoseconds: 6_000_000_000); openChannel = lib.subs.first } }
             #endif
-            .task(id: shelf) { if shelf == 2, lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } }
             .task(id: lib.history.first?.id) { // also runs after the first video, so the list appears without a pull
                 if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
                 if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
@@ -42,43 +59,9 @@ struct HomeView: View {
                 .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
             }
         }
-        if !lib.subs.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(lib.subs) { c in
-                        NavigationLink(value: c) {
-                            VStack(spacing: 6) {
-                                Avatar(name: c.name, url: c.avatar, size: 58)
-                                Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).lineLimit(1).frame(width: 66).foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-            }
-            .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
-        }
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Picker("보기", selection: $shelf) { Text("추천").tag(0); Text("구독 새 영상").tag(1); Text("쇼츠").tag(2) }.pickerStyle(.segmented).frame(maxWidth: 360)
-                if (shelf == 0 ? lib.recommending : shelf == 1 ? lib.refreshing : lib.shortsLoading) { ProgressView().controlSize(.small) }
-            }
-            if shelf == 0 {
-                if !lib.recommended.isEmpty { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.recommended) { VideoCard(video: $0, list: lib.recommended) } } }
-                else if lib.recommending { Color.clear.frame(height: 200) }
-                else { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
-            } else if shelf == 2 {
-                if !lib.shorts.isEmpty { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(lib.shorts) { ShortCard(video: $0, list: lib.shorts) } } }
-                else if lib.shortsLoading { Color.clear.frame(height: 200) }
-                else { EmptyState(symbol: "play.square.stack", title: "아직 쇼츠 추천이 없어요", detail: "영상을 한 편 보거나 채널을 구독하면 그 기록으로 골라 드려요.") }
-            } else if lib.feed.isEmpty {
-                if lib.refreshing { Color.clear.frame(height: 200) }
-                else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
-            } else {
-                if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary) }
-                LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.feed) { VideoCard(video: $0, list: lib.feed) } }
-            }
-        }
+        if !lib.recommended.isEmpty { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.recommended) { VideoCard(video: $0, list: lib.recommended) } } }
+        else if lib.recommending { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+        else { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
     }
 
     // First launch: nothing to show yet, so say what to do in one glance.
@@ -97,6 +80,73 @@ struct HomeView: View {
             }
         }
         .padding(.top, 70).padding(.horizontal, 12).frame(maxWidth: 420).frame(maxWidth: .infinity)
+    }
+}
+
+/// YouTube's Shorts tab: the Shorts picked from this app's watch history; a tap opens the full-screen vertical player.
+struct ShortsTab: View {
+    @EnvironmentObject var player: PlayerStore
+    @EnvironmentObject var lib: LibraryStore
+    @State private var search = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Group {
+                    if !lib.shorts.isEmpty { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(lib.shorts) { ShortCard(video: $0, list: lib.shorts) } } }
+                    else if lib.shortsLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                    else { EmptyState(symbol: "play.square.stack", title: "아직 쇼츠 추천이 없어요", detail: "영상을 한 편 보거나 채널을 구독하면 그 기록으로 골라 드려요.") }
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
+            }
+            .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
+            .refreshable { await lib.refreshShorts() }
+            .topBar(search: $search)
+            .task { if lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } }
+        }
+    }
+}
+
+/// YouTube's Subscriptions tab: channel pictures on top, then the newest videos from those channels.
+struct SubscriptionsTab: View {
+    @EnvironmentObject var player: PlayerStore
+    @EnvironmentObject var lib: LibraryStore
+    @State private var search = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if !lib.subs.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                ForEach(lib.subs) { c in
+                                    NavigationLink(value: c) {
+                                        VStack(spacing: 6) {
+                                            ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 58)
+                                            Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).lineLimit(1).frame(width: 66).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                        .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
+                    }
+                    if lib.feed.isEmpty {
+                        if lib.refreshing { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                        else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
+                    } else {
+                        if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary) }
+                        LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.feed) { VideoCard(video: $0, list: lib.feed) } }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
+            }
+            .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
+            .refreshable { await lib.refreshFeed() }
+            .topBar(search: $search)
+            .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
+            .task { if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() } }
+        }
     }
 }
 
@@ -150,38 +200,63 @@ struct ResumeCard: View {
 
 struct ChannelView: View {
     @EnvironmentObject var lib: LibraryStore
+    @ObservedObject private var cache = ChannelInfoCache.shared
     let channel: Channel
     @State private var videos: [Video] = []
+    @State private var shorts: [Video] = []
     @State private var state = 0 // 0 loading, 1 done, 2 failed
+    @State private var tab = 0   // 0 videos, 1 Shorts (loaded when first opened)
+    @State private var shortsState = 0
+    private var name: String { channel.name.isEmpty ? (cache.info[channel.id]?.name ?? "") : channel.name }
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
-                    Avatar(name: channel.name, url: channel.avatar, size: 64)
-                    Text(channel.name).font(Pro.extrabold.font(22, relativeTo: .title2)).lineLimit(2)
+                    ChannelAvatar(name: name, id: channel.id, url: channel.avatar, size: 72)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name).font(Pro.extrabold.font(22, relativeTo: .title2)).lineLimit(2)
+                        if let n = cache.info[channel.id]?.subs { Text(n).font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary) }
+                    }
                     Spacer(minLength: 0)
                     SubscribeButton(channel: channel)
                 }
-                switch state {
-                case 0: ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-                case 2: VStack(spacing: 12) {
-                    EmptyState(symbol: "wifi.exclamationmark", title: "영상을 불러오지 못했어요", detail: "잠시 뒤에 다시 시도해 보세요.")
-                    Button("다시 시도") { Task { await load() } }.buttonStyle(.bordered)
-                }
-                default:
-                    if videos.isEmpty { EmptyState(symbol: "film", title: "영상이 없어요", detail: "이 채널은 최근 올린 영상이 없어요.") }
-                    else { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(videos) { VideoCard(video: $0, list: videos) } } }
-                }
+                Picker("보기", selection: $tab) { Text("영상").tag(0); Text("쇼츠").tag(1) }.pickerStyle(.segmented).frame(maxWidth: 320)
+                if tab == 0 { videosTab } else { shortsTab }
             }
             .padding(16)
         }
         .contentMargins(.bottom, 76, for: .scrollContent)
-        .navigationTitle(channel.name).navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .task { cache.load(channel.id, full: true); await load() }
+        .task(id: tab) { if tab == 1, shortsState != 1 { await loadShorts() } }
     }
+
+    @ViewBuilder private var videosTab: some View {
+        switch state {
+        case 0: ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+        case 2: VStack(spacing: 12) {
+            EmptyState(symbol: "wifi.exclamationmark", title: "영상을 불러오지 못했어요", detail: "잠시 뒤에 다시 시도해 보세요.")
+            Button("다시 시도") { Task { await load() } }.buttonStyle(.bordered)
+        }
+        default:
+            if videos.isEmpty { EmptyState(symbol: "film", title: "영상이 없어요", detail: "이 채널은 최근 올린 영상이 없어요.") }
+            else { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(videos) { VideoCard(video: $0, list: videos) } } }
+        }
+    }
+
+    @ViewBuilder private var shortsTab: some View {
+        if shortsState == 0 { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+        else if shorts.isEmpty { EmptyState(symbol: "play.square.stack", title: "쇼츠가 없어요", detail: shortsState == 2 ? "불러오지 못했어요. 잠시 뒤에 다시 시도해 보세요." : "이 채널은 쇼츠가 없어요.") }
+        else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(shorts) { ShortCard(video: $0, list: shorts) } } }
+    }
+
     private func load() async {
         state = 0
         do { videos = try await ChannelFeed.latest(channel.id); state = 1 } catch { state = 2 }
+    }
+    private func loadShorts() async {
+        shortsState = 0
+        do { shorts = try await ShortsService.channel(channel.id, name: name); shortsState = 1 } catch { shortsState = 2 }
     }
 }
 

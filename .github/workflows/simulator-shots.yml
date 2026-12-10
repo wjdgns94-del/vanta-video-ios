@@ -110,7 +110,7 @@ jobs:
               # iPhone shots of a rotated screen come out sideways (portrait pixels): turn those upright. iPad shots are already wide.
               case "$n" in *landscape*) [ "$(sips -g pixelHeight "shots/${P}_${n}.png" | awk '/pixelHeight/{print $2}')" -gt "$(sips -g pixelWidth "shots/${P}_${n}.png" | awk '/pixelWidth/{print $2}')" ] && sips -r 270 "shots/${P}_${n}.png" >/dev/null || true;; esac
             }
-            snap home 24 -vanta.tab 0 -vanta.demo 1
+            snap home 45 -vanta.tab 0 -vanta.demo 1
             snap search 18 -vanta.tab 1 -vanta.demo 1 -vanta.query "아이유"
             snap library 16 -vanta.tab 2 -vanta.demo 1
             snap home_empty 8 -vanta.tab 0
@@ -121,6 +121,10 @@ jobs:
             snap mini 30 -vanta.tab 0 -vanta.demo 6
             snap settings 14 -vanta.tab 2 -vanta.openSettings 1
             snap channel 28 -vanta.tab 0 -vanta.demo 1 -vanta.openChannel 1
+            # real YouTube data (the channels above are real public ones; avatars, related videos and Shorts are fetched live)
+            snap shorts_tab 40 -vanta.tab 3 -vanta.demo 1
+            snap subs_tab 30 -vanta.tab 4 -vanta.demo 1
+            snap shorts_player 60 -vanta.tab 0 -vanta.demo 7
             snap search_empty 10 -vanta.tab 1 -vanta.query vanta-empty
             # real playback attempt, then keep the app's own failure log (signals.jsonl) from this very run
             # real playback of a video the runner is allowed to load (runner_probe: dQw4w9WgXcQ), then the same through the official player only

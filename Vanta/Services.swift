@@ -47,8 +47,9 @@ enum SearchService {
                 if let r = d["videoRenderer"] as? [String: Any], let id = r["videoId"] as? String, isVideoID(id), seen.insert(id).inserted {
                     let owner = ((r["ownerText"] as? [String: Any])?["runs"] as? [[String: Any]])?.first
                     let cid = ((owner?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String
+                    let pic = ((((r["channelThumbnailSupportedRenderers"] as? [String: Any])?["channelThumbnailWithLinkRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
                     out.append(.video(Video(id: id, title: text(r["title"]) ?? "", channelName: text(r["ownerText"]) ?? "", channelID: cid,
-                                            duration: text(r["lengthText"]), views: text(r["viewCountText"]), published: text(r["publishedTimeText"]))))
+                                            duration: text(r["lengthText"]), views: text(r["viewCountText"]), published: text(r["publishedTimeText"]), avatar: pic.flatMap(URL.init(string:)))))
                 } else if let r = d["channelRenderer"] as? [String: Any], let id = r["channelId"] as? String, seen.insert(id).inserted {
                     var av = ((r["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
                     if av?.hasPrefix("//") == true { av = "https:" + av! }
@@ -92,8 +93,9 @@ enum RelatedService {
             let time = badges.compactMap { dig($0, "thumbnailBadgeViewModel", "text") as? String }.first { $0.contains(":") }
             let stats = rows.count > 1 ? rows[1] : []
             let channel = dig(meta, "image", "decoratedAvatarViewModel", "rendererContext", "commandContext", "onTap", "innertubeCommand", "browseEndpoint", "browseId") as? String
+            let pic = (dig(meta, "image", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image", "sources") as? [[String: Any]])?.last?["url"] as? String
             out.append(Video(id: id, title: title, channelName: rows.first?.first ?? "", channelID: channel, duration: time,
-                             views: stats.count > 1 ? "조회수 " + stats[0] + "회" : nil, published: stats.last))
+                             views: stats.count > 1 ? "조회수 " + stats[0] + "회" : nil, published: stats.last, avatar: pic.flatMap(URL.init(string:))))
         }
         walk(root)
         return out
@@ -143,6 +145,27 @@ enum ShortsService {
         }
         walk(root)
         return out
+    }
+}
+
+/// A channel's public page: its picture, name and subscriber count (the page is about 3 MB, so callers cache the result).
+/// shortcut: reads the og: meta tags and the "구독자 …명" text; if that markup changes the fields come back nil and the screen keeps its letter picture.
+enum ChannelPage {
+    struct Info { var name: String?, avatar: URL?, subs: String? }
+    static func info(_ id: String) async throws -> Info {
+        guard id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return Info() }
+        guard let html = String(data: try await fetch(URL(string: "https://www.youtube.com/channel/\(id)")!), encoding: .utf8) else { throw ServiceError.parseFailed }
+        return parse(html)
+    }
+    static func parse(_ html: String) -> Info {
+        func first(_ pattern: String) -> String? {
+            guard let m = try? NSRegularExpression(pattern: pattern).firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                  m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: html) else { return nil }
+            return String(html[r])
+        }
+        func plain(_ s: String) -> String { s.replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'") }
+        let pic = first(#"<meta property="og:image" content="([^"]+)""#).map { plain($0).replacingOccurrences(of: "=s900-", with: "=s176-") }
+        return Info(name: first(#"<meta property="og:title" content="([^"]+)""#).map(plain), avatar: pic.flatMap(URL.init(string:)), subs: first(#"(구독자 [0-9][0-9.,]*[천만억]?명)"#))
     }
 }
 

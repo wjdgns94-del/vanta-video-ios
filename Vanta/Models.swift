@@ -11,6 +11,7 @@ struct Video: Codable, Identifiable, Hashable {
     var published: String?  // "3일 전" (search only)
     var date: Date?         // exact date (feed only)
     var short: Bool?        // a YouTube Short: played full screen, swipe up for the next one
+    var avatar: URL?        // channel picture when the list it came from carried one (related, search)
 
     static func == (a: Video, b: Video) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
@@ -67,6 +68,7 @@ enum Pro: String {
 enum Brand {
     // The one signature color: progress, the active tab, the subscribe state. Everything else is black, white and system grays.
     static let accent = Color(red: 0.55, green: 0.62, blue: 1.0)
+    static let red = Color(red: 1, green: 0, blue: 0) // YouTube's red: only the progress bars (watched, scrubber)
 }
 
 /// The only shape a YouTube video id has. Anything else never becomes a URL or a player page.

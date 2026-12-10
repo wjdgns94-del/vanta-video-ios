@@ -109,6 +109,21 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
 }
 {
   const v = src['PlayerViews.swift'];
-  ok(/short \{ if dy < -90 \{ player\.next\(\)/.test(v) && /previousShort/.test(src['PlayerStore.swift']) && /thumbShort/.test(src['HomeViews.swift']), 'Shorts: full-screen player, swipe up = next, swipe down = previous, tall cards on home');
+  ok(/player\.next\(\); drag = 0/.test(v) && /previousShort\(\); drag = 0/.test(v) && /previousShort/.test(src['PlayerStore.swift']) && /thumbShort/.test(src['HomeViews.swift']), 'Shorts: full-screen player, swipe up = next, swipe down = previous, tall cards on home');
+  ok(/ShortThumb\(video: n\)/.test(v) && /offset\(x: dragX, y: \(drag < 0 \? H : -H\) \+ drag\)/.test(v), 'Shorts: the next Short slides in under the finger (not a jump)');
+  ok(/shortAxis = abs\(t\.width\) > abs\(t\.height\) \* 1\.3 \? 2 : 1/.test(v) && /player\.close\(\); dragX = 0/.test(v), 'Shorts: sideways swipe closes, direction locked per drag so it never mixes with up/down');
+  ok(/let safeTop: CGFloat = landscape \|\| short/.test(v) && /let safeBottom: CGFloat = landscape \|\| short \? safe\.bottom/.test(v) && /contentMargins\(\.bottom, bottom \+ 12/.test(v), 'safe areas: Shorts/landscape controls clear the notch and home bar; detail list clears the home bar');
+  ok(/channelSheet = nil/.test(v) && /CommentsBlock\(video: v\)/.test(v), 'channel sheet closes when a video is picked in it; comments row under the video');
+  ok(/lineLimit\(2, reservesSpace: true\)/.test(src['Components.swift']) && /ChannelAvatar\(name: video\.channelName/.test(src['Components.swift']), 'cards: two title lines reserved (rows line up), channel picture from the list or the channel page');
+  ok(/commentThreads/.test(src['Account.swift']) && !/commentThreads/.test(swift.replace(src['Account.swift'], '')), 'comments come only through the signed-in Data API (Account.swift)');
+}
+// 3. channel page (3 MB): picture, name, subscriber count; related + search lists carry the channel picture
+{
+  const h = await (await fetch('https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  ok(/<meta property="og:image" content="https:\/\/yt3\.googleusercontent\.com\/[^"]+=s900-/.test(h) && /<meta property="og:title" content="[^"]+"/.test(h) && /구독자 [0-9][0-9.,]*[천만억]?명/.test(h), 'channel page: og:image (=s900-), og:title and "구독자 …명" found (ChannelPage.parse)');
+  const w = await (await fetch('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  const a = w.indexOf('var ytInitialData = '), b = w.indexOf(';</script>', a);
+  let n = 0, p = 0; (function f(o) { if (Array.isArray(o)) o.forEach(f); else if (o && typeof o === 'object') { if (o.lockupViewModel) { n++; if (o.lockupViewModel.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources?.length) p++; } else Object.values(o).forEach(f); } })(JSON.parse(w.slice(a + 20, b)).contents.twoColumnWatchNextResults.secondaryResults);
+  ok(n >= 8 && p >= n - 2, `related: ${p}/${n} cards carry the channel picture (Video.avatar)`);
 }
 process.exit(fail ? 1 : 0);

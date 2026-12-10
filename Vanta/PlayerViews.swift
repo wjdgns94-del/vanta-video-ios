@@ -10,6 +10,9 @@ struct PlayerLayer: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var channelSheet: Channel?
     @State private var drag: CGFloat = 0
+    @State private var dragX: CGFloat = 0   // Shorts: sideways drag (the whole screen follows the finger, then the player closes)
+    @State private var shortAxis = 0        // Shorts: which way this drag was decided to go, so up/down and sideways are never mixed: 0 undecided, 1 vertical, 2 sideways
+    @ObservedObject private var chCache = ChannelInfoCache.shared
     @State private var flash: Double?
     @State private var padFull = false // iPad cannot be rotated by the app: full screen is a layout change there
 
@@ -31,9 +34,9 @@ struct PlayerLayer: View {
             let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
-                    Color.black.ignoresSafeArea()
+                    Color.black.opacity(short ? 1 - min(1, abs(dragX) / max(W, 1)) : 1).ignoresSafeArea()
                     if !landscape && !short {
-                        details.padding(.top, safe.top + portraitH)
+                        details(bottom: safe.bottom).padding(.top, safe.top + portraitH)
                     }
                 }
                 if player.current != nil {
@@ -42,8 +45,12 @@ struct PlayerLayer: View {
                             .frame(width: W - 12 - safe.leading - safe.trailing, height: vh + 12)
                             .offset(x: 6 + safe.leading, y: vy - 6).allowsHitTesting(false)
                     }
+                    if short, drag != 0, let n = drag < 0 ? player.nextVideo : player.previousVideo { // the next (or previous) Short rides in under the finger
+                        ShortThumb(video: n).frame(width: W, height: H).offset(x: dragX, y: (drag < 0 ? H : -H) + drag)
+                    }
                     ZStack {
                         VideoSurface(webView: player.activeView)
+                        if short, player.isLoading, !player.isPlaying, player.path != .failed, let v = player.current { ShortThumb(video: v) } // same picture that slid in, until the video starts
                         #if DEBUG
                         if player.demoStill, let v = player.current { Thumb(video: v, hq: true).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
                         #endif
@@ -53,12 +60,14 @@ struct PlayerLayer: View {
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
-                    .offset(x: vx, y: vy + (full ? max(0, drag) : 0))
+                    .offset(x: vx + (short ? dragX : 0), y: vy + (full ? (short ? drag : max(0, drag)) : 0))
                     // Global space: the view moves with the finger (offset), so a local translation would shrink while dragging and never pass the threshold.
-                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { if !landscape && !short { drag = $0.translation.height } }.onEnded { v in
+                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { v in
+                        if short { shortDrag(v.translation) } else if !landscape { drag = v.translation.height }
+                    }.onEnded { v in
+                        if short { endShortDrag(v, W: W, H: H); return }
                         let dy = v.translation.height
-                        if short { if dy < -90 { player.next() } else if dy > 90 { player.previousShort() } }
-                        else if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
+                        if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
                         else if dy < -90, !landscape { rotate(toLandscape: true) } // swipe up = full screen
                         withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
                     }, including: full ? .all : .none)
@@ -81,7 +90,7 @@ struct PlayerLayer: View {
         }
         .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
         .onChange(of: player.isPlaying) { _, _ in kick() }
-        .onChange(of: player.current) { _, _ in showControls = true; kick() }
+        .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; kick() } // a video picked inside the channel sheet must not stay hidden behind it
         .onChange(of: player.expanded) { _, on in if !on { padFull = false } }
         .statusBarHidden(player.expanded && player.current != nil && (padFull || (UIDevice.current.userInterfaceIdiom == .phone && UIScreen.main.bounds.width > UIScreen.main.bounds.height)))
     }
@@ -114,6 +123,34 @@ struct PlayerLayer: View {
         .transition(.opacity)
     }
 
+    /// Shorts: the first movement decides the direction for the whole drag. Sideways needs to be clearly sideways; everything else is up/down.
+    private func shortDrag(_ t: CGSize) {
+        if shortAxis == 0 { shortAxis = abs(t.width) > abs(t.height) * 1.3 ? 2 : 1 }
+        if shortAxis == 2 { dragX = t.width }
+        else { drag = (t.height < 0 ? player.hasNext : player.hasPrevious) ? t.height : t.height * 0.3 } // nothing further that way: the screen resists
+    }
+
+    private func endShortDrag(_ v: DragGesture.Value, W: CGFloat, H: CGFloat) {
+        let axis = shortAxis; shortAxis = 0
+        let go: Animation? = reduceMotion ? nil : .easeOut(duration: 0.22)
+        if axis == 2 {
+            let dx = v.translation.width
+            if abs(dx) > 100 || abs(v.predictedEndTranslation.width) > W * 0.5 {
+                withAnimation(go, completionCriteria: .logicallyComplete) { dragX = dx > 0 ? W : -W } completion: { player.close(); dragX = 0 }
+            } else { withAnimation(reduceMotion ? nil : .snappy) { dragX = 0 } }
+            return
+        }
+        let dy = v.translation.height, fly = v.predictedEndTranslation.height
+        if (dy < -90 || fly < -300), player.hasNext {
+            withAnimation(go, completionCriteria: .logicallyComplete) { drag = -H } completion: { player.next(); drag = 0 }
+        } else if (dy > 90 || fly > 300), player.hasPrevious {
+            withAnimation(go, completionCriteria: .logicallyComplete) { drag = H } completion: { player.previousShort(); drag = 0 }
+        } else {
+            if dy > 90 { player.previousShort() } // first Short: swipe down starts it over
+            withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
+        }
+    }
+
     private func skipFlash(_ by: Double) {
         player.skip(by)
         withAnimation(.easeOut(duration: 0.15)) { flash = by }
@@ -135,9 +172,10 @@ struct PlayerLayer: View {
     }
 
     @ViewBuilder private func controls(landscape: Bool, short: Bool, safe: EdgeInsets) -> some View {
-        let safeTop: CGFloat = landscape ? max(safe.top, 12) : 0
+        let safeTop: CGFloat = landscape || short ? max(safe.top, 12) : 0 // a Short fills the screen, so the buttons must clear the notch / Dynamic Island
+        let safeBottom: CGFloat = landscape || short ? safe.bottom : 0   // ...and the home bar
         ZStack {
-            if player.path == .failed { failureView }
+            if player.path == .failed { failureView(top: safeTop) }
             else if player.path == .embed && showControls {
                 VStack { Spacer(); Text("공식 플레이어로 재생 중 · 광고가 나올 수 있어요").font(Pro.medium.font(12)).padding(.horizontal, 12).padding(.vertical, 6).glassSurface(Capsule()).padding(.bottom, 44) }
             }
@@ -147,7 +185,7 @@ struct PlayerLayer: View {
                     Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(2).foregroundStyle(.white)
                     Text(player.current?.channelName ?? "").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                 }
-                .padding(.horizontal, 16).padding(.bottom, showControls || !player.isPlaying ? 84 : 28)
+                .padding(.horizontal, 16).padding(.bottom, (showControls || !player.isPlaying ? 84 : 28) + safeBottom)
                 .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
             }
             if player.path != .failed && !player.adActive {
@@ -174,7 +212,7 @@ struct PlayerLayer: View {
                             roundButton("goforward.10", size: 22, label: "10초 앞으로") { player.skip(10) }
                         }
                         Spacer()
-                        Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, landscape ? 18 : 8)
+                        Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom)
                     }
                     .transition(.opacity)
                 }
@@ -185,7 +223,7 @@ struct PlayerLayer: View {
         .tint(.white)
     }
 
-    private var failureView: some View {
+    private func failureView(top: CGFloat) -> some View {
         ZStack {
             Color.black.opacity(0.88)
             VStack(spacing: 10) {
@@ -198,7 +236,7 @@ struct PlayerLayer: View {
                     Button { player.close() } label: { Text("닫기").frame(minWidth: 48, minHeight: 44) }.buttonStyle(.bordered).tint(.white)
                 }
             }.padding(12)
-            VStack { HStack { roundButton("chevron.down", label: "작게") { player.expanded = false }; Spacer() }.padding(.horizontal, 12).padding(.top, 8); Spacer() }
+            VStack { HStack { roundButton("chevron.down", label: "작게") { player.expanded = false }; Spacer() }.padding(.horizontal, 12).padding(.top, 8 + top); Spacer() }
         }
     }
 
@@ -242,31 +280,40 @@ struct PlayerLayer: View {
     }
 
     // MARK: details under the video
-    private var details: some View {
+    private func details(bottom: CGFloat) -> some View {
         ScrollView {
             if let v = player.current {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(v.title.isEmpty ? "불러오는 중…" : v.title).font(Pro.extrabold.font(20, relativeTo: .title3)).lineLimit(4)
                     if !v.meta.isEmpty { Text(v.meta).font(Pro.medium.font(13)).foregroundStyle(.secondary) }
                     if !v.channelName.isEmpty || v.channelID != nil {
-                        let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar) }
+                        let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar ?? v.avatar ?? chCache.avatar(cid)) }
                         HStack(spacing: 12) {
                             Button { if let ch { channelSheet = ch } } label: {
-                                HStack(spacing: 10) { Avatar(name: v.channelName, url: ch?.avatar, size: 40); Text(v.channelName).font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.primary) }
+                                HStack(spacing: 10) {
+                                    ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 40)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(v.channelName).font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.primary)
+                                        if let n = v.channelID.flatMap({ chCache.info[$0]?.subs }) { Text(n).font(Pro.medium.font(12)).foregroundStyle(.secondary).lineLimit(1) }
+                                    }
+                                }
                             }.buttonStyle(.plain)
                             Spacer(minLength: 0)
                             if let ch { SubscribeButton(channel: ch) }
                         }
                     }
                     actions(v)
+                    CommentsBlock(video: v)
                     if !player.upNext.isEmpty {
-                        SectionTitle(text: "다음 영상").padding(.top, 6)
-                        ForEach(player.upNext.prefix(25)) { VideoRow(video: $0, list: player.queue) }
+                        // like YouTube's watch page: the related videos are the same big cards as the home feed
+                        LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(player.upNext.prefix(25)) { VideoCard(video: $0, list: player.queue) } }.padding(.top, 6)
                     }
                 }
                 .padding(16)
+                .task(id: v.channelID) { if let c = v.channelID { chCache.load(c, full: true) } }
             }
         }
+        .contentMargins(.bottom, bottom + 12, for: .scrollContent) // the last row must clear the home bar
         .background(Color(white: 0.04))
     }
 
@@ -314,7 +361,7 @@ struct Scrubber: View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.28))
-                    Capsule().fill(Brand.accent).frame(width: g.size.width * min(1, max(0, pos / dur)))
+                    Capsule().fill(Brand.red).frame(width: g.size.width * min(1, max(0, pos / dur)))
                 }
                 .frame(height: dragging == nil ? 4 : 8).frame(maxHeight: .infinity)
                 .contentShape(Rectangle())

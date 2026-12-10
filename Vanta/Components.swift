@@ -45,7 +45,7 @@ struct WatchedBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Rectangle().fill(.white.opacity(0.28))
-                Rectangle().fill(Brand.accent).frame(width: g.size.width * progress)
+                Rectangle().fill(Brand.red).frame(width: g.size.width * progress)
             }
         }
         .frame(height: 3)
@@ -94,9 +94,10 @@ struct VideoCard: View {
                     .overlay(alignment: .bottom) { if let w = watched { WatchedBar(progress: w) } }
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 HStack(alignment: .top, spacing: 12) {
-                    Avatar(name: video.channelName, url: lib.subs.first { $0.id == video.channelID }?.avatar, size: 36)
+                    ChannelAvatar(name: video.channelName, id: video.channelID, url: lib.subs.first { $0.id == video.channelID }?.avatar ?? video.avatar, size: 36)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(video.title).font(Pro.semibold.font(16, relativeTo: .body)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary)
+                        // two lines always reserved: a one-line title next to a two-line one made the grid's rows (channel line, views) sit at different heights
+                        Text(video.title).font(Pro.semibold.font(16, relativeTo: .body)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading).foregroundStyle(.primary)
                         Text([video.channelName, video.meta].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -182,3 +183,20 @@ struct SectionTitle: View {
 
 /// Wide screens (iPad) get as many columns as fit; a phone gets one.
 let cardColumns = [GridItem(.adaptive(minimum: 340), spacing: 20, alignment: .top)]
+
+/// Tall cover of a Short for the full-screen player: the same picture slides in under the finger and covers the player until the video starts.
+struct ShortThumb: View {
+    let video: Video
+    var body: some View {
+        Color.black.overlay {
+            AsyncImage(url: video.thumbShort) { p in
+                switch p {
+                case .success(let img): img.resizable().scaledToFill()
+                case .failure: Thumb(video: video, hq: true)
+                default: Color.clear
+                }
+            }
+        }
+        .clipped()
+    }
+}

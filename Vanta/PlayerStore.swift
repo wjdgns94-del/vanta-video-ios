@@ -48,6 +48,8 @@ final class PlayerStore: ObservableObject {
     var upNext: [Video] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
     var hasNext: Bool { index + 1 < queue.count }
     var hasPrevious: Bool { index > 0 }
+    var nextVideo: Video? { hasNext ? queue[index + 1] : nil }       // the Shorts player shows these sliding in while the finger drags
+    var previousVideo: Video? { hasPrevious ? queue[index - 1] : nil }
 
     func log(_ s: String) {
         diagLines.append("\(Self.stamp.string(from: Date()))  \(s)")

@@ -10,47 +10,45 @@ struct SearchView: View {
     private var recents: [String] { recentRaw.split(separator: "\n").map(String.init) }
 
     var body: some View {
-        NavigationStack {
-            List {
-                switch state {
-                case 1: ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(Color.clear).padding(.top, 40)
-                case 3, 4: VStack(spacing: 12) {
-                    EmptyState(symbol: "wifi.exclamationmark", title: state == 4 ? "검색 결과를 읽지 못했어요" : "검색하지 못했어요",
-                               detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
-                    Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
-                }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-                case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").emptyRow() }
-                    else { ForEach(results) { row($0) } }
-                default: idle
-                }
+        List {
+            switch state {
+            case 1: ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(Color.clear).padding(.top, 40)
+            case 3, 4: VStack(spacing: 12) {
+                EmptyState(symbol: "wifi.exclamationmark", title: state == 4 ? "검색 결과를 읽지 못했어요" : "검색하지 못했어요",
+                           detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
+                Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
+            }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+            case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").emptyRow() }
+                else { ForEach(results) { row($0) } }
+            default: idle
             }
-            .listStyle(.plain)
-            .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
-            .navigationTitle("검색")
-            .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "영상, 채널 검색 또는 링크 붙여넣기")
-            .onSubmit(of: .search) { Task { await run(text) } }
-            .onChange(of: text) { _, new in if new.isEmpty { state = 0; results = [] } }
-            #if DEBUG
-            .task { // simulator screenshots: "vanta-empty" shows the no-results screen without a network call
-                guard let q = UserDefaults.standard.string(forKey: "vanta.query"), text.isEmpty else { return }
-                text = q
-                if q == "vanta-empty" { state = 2; results = [] } else { await run(q) }
-            }
-            #endif
         }
+        .listStyle(.plain)
+        .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
+        .navigationTitle("검색")
+        .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
+        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "영상, 채널 검색 또는 링크 붙여넣기")
+        .onSubmit(of: .search) { Task { await run(text) } }
+        .onChange(of: text) { _, new in if new.isEmpty { state = 0; results = [] } }
+        #if DEBUG
+        .task { // simulator screenshots: "vanta-empty" shows the no-results screen without a network call
+            guard let q = UserDefaults.standard.string(forKey: "vanta.query"), text.isEmpty else { return }
+            text = q
+            if q == "vanta-empty" { state = 2; results = [] } else { await run(q) }
+        }
+        #endif
     }
 
     @ViewBuilder private func row(_ item: SearchItem) -> some View {
         switch item {
         case .video(let v):
-            VideoRow(video: v, list: results.compactMap { (r: SearchItem) -> Video? in if case .video(let x) = r { return x } else { return nil } })
-                .listRowSeparator(.hidden).listRowInsets(.init(top: 8, leading: 16, bottom: 8, trailing: 16))
+            VideoCard(video: v, list: results.compactMap { (r: SearchItem) -> Video? in if case .video(let x) = r { return x } else { return nil } })
+                .listRowSeparator(.hidden).listRowInsets(.init(top: 10, leading: 16, bottom: 10, trailing: 16))
         case .channel(let c):
             HStack(spacing: 14) {
                 NavigationLink(value: c) {
                     HStack(spacing: 14) {
-                        Avatar(name: c.name, url: c.avatar, size: 52)
+                        ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 52)
                         Text(c.name).font(Pro.semibold.font(16)).lineLimit(1)
                     }
                 }
@@ -187,7 +185,7 @@ struct SubsView: View {
             if lib.subs.isEmpty { EmptyState(symbol: "person.2", title: "구독한 채널이 없어요", detail: "검색에서 채널을 구독하거나 구독 목록을 가져오세요.").emptyRow() }
             ForEach(lib.subs) { c in
                 NavigationLink { ChannelView(channel: c) } label: {
-                    HStack(spacing: 12) { Avatar(name: c.name, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).lineLimit(1) }
+                    HStack(spacing: 12) { ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).lineLimit(1) }
                 }
             }
             .onDelete { o in o.map { lib.subs[$0] }.forEach { lib.toggleSub($0) } }

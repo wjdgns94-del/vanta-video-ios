@@ -154,7 +154,11 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
             let parsed = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
             let errs = (parsed?["error"] as? [String: Any])?["errors"] as? [[String: Any]]
             let reason = errs?.first?["reason"] as? String ?? "\(code)"
-            throw AccountError.msg(reason == "quotaExceeded" ? "오늘 유튜브 사용 한도를 다 썼어요. 내일 다시 시도해 주세요." : "유튜브가 요청을 거절했어요 (\(reason)).")
+            switch reason {
+            case "quotaExceeded": throw AccountError.msg("오늘 유튜브 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.")
+            case "commentsDisabled": throw AccountError.msg("이 영상은 댓글을 막아 뒀어요.")
+            default: throw AccountError.msg("유튜브가 요청을 거절했어요 (\(reason)).")
+            }
         }
         throw AccountError.msg("유튜브에 연결하지 못했어요.")
     }
@@ -207,6 +211,25 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
     }
 
+    /// One page (20) of a video's top-level comments, best first. Official Data API, reads only; 1 quota unit per call.
+    /// shortcut: needs the Google sign-in (YouTube has no keyless public comment list); relevance order, no replies.
+    func comments(for videoID: String, page: String? = nil) async throws -> (items: [VideoComment], next: String?) {
+        var q = ["part": "snippet", "videoId": videoID, "order": "relevance", "maxResults": "20", "textFormat": "plainText"]
+        if let page { q["pageToken"] = page }
+        let j = try await call("GET", "commentThreads", q)
+        let items = (j["items"] as? [[String: Any]] ?? []).compactMap { t -> VideoComment? in
+            guard let id = t["id"] as? String, let sn = t["snippet"] as? [String: Any],
+                  let c = (sn["topLevelComment"] as? [String: Any])?["snippet"] as? [String: Any],
+                  let text = c["textDisplay"] as? String, !text.isEmpty else { return nil }
+            return VideoComment(id: id, author: (c["authorDisplayName"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@")),
+                                avatar: (c["authorProfileImageUrl"] as? String).flatMap(URL.init(string:)), text: text,
+                                likes: c["likeCount"] as? Int ?? 0, replies: sn["totalReplyCount"] as? Int ?? 0,
+                                when: (c["publishedAt"] as? String).flatMap { Self.iso.date(from: $0) })
+        }
+        return (items, j["nextPageToken"] as? String)
+    }
+    private static let iso = ISO8601DateFormatter()
+
     // MARK: write-through (best effort; the local library already changed)
     func setSubscribed(_ c: Channel, _ on: Bool) async {
         guard signedIn else { return }
@@ -249,7 +272,7 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
         let h = n(1), mi = n(2), se = n(3)
         return h > 0 ? String(format: "%d:%02d:%02d", h, mi, se) : String(format: "%d:%02d", mi, se)
     }
-    private static func words(_ e: Error) -> String {
+    static func words(_ e: Error) -> String {
         if case AccountError.msg(let s) = e { return s }
         return (e as? URLError) != nil ? "연결을 확인해 주세요." : e.localizedDescription
     }
