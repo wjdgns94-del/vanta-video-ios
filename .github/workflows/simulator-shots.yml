@@ -71,7 +71,7 @@ jobs:
           # --console keeps the app's stderr, where dyld prints "Library not loaded: ..."
           xcrun simctl launch --console "$UDID" app.vantaplayer.client -vanta.tab 0 > shots/launch_out.txt 2>&1 &
           LPID=$!
-          sleep 14
+          sleep 45 # a slow runner needs more than 14 s before the app is up
           xcrun simctl spawn "$UDID" launchctl list | grep -i vantaplayer | tee shots/launch_state.txt || true
           kill $LPID 2>/dev/null || true
           head -40 shots/launch_out.txt
