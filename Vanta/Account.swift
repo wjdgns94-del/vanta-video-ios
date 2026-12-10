@@ -58,7 +58,7 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
             var c = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
             c.queryItems = [
                 .init(name: "client_id", value: cid), .init(name: "redirect_uri", value: redirectURI), .init(name: "response_type", value: "code"),
-                .init(name: "scope", value: "https://www.googleapis.com/auth/youtube"), .init(name: "code_challenge", value: challenge),
+                .init(name: "scope", value: "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl"), .init(name: "code_challenge", value: challenge),
                 .init(name: "code_challenge_method", value: "S256"), .init(name: "state", value: state),
             ]
             let back = try await webSignIn(c.url!)
@@ -156,6 +156,7 @@ final class AccountStore: NSObject, ObservableObject, ASWebAuthenticationPresent
             let reason = errs?.first?["reason"] as? String ?? "\(code)"
             switch reason {
             case "quotaExceeded": throw AccountError.msg("오늘 유튜브 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.")
+            case "insufficientPermissions", "forbidden" where code == 403 && path == "commentThreads": throw AccountError.msg("댓글을 보려면 다시 로그인해 주세요.")
             case "commentsDisabled": throw AccountError.msg("이 영상은 댓글을 막아 뒀어요.")
             default: throw AccountError.msg("유튜브가 요청을 거절했어요 (\(reason)).")
             }

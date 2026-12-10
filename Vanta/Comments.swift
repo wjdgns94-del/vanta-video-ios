@@ -54,7 +54,7 @@ struct CommentsBlock: View {
     @ViewBuilder var body: some View {
         if account.available {
             Group {
-                if account.signedIn { preview } else { signIn }
+                if account.signedIn, !(model.error?.contains("다시 로그인") ?? false) { preview } else { signIn }
             }
             .task(id: video.id + (account.signedIn ? "+" : "")) { if account.signedIn { await model.reload(video.id, account) } }
             .sheet(isPresented: $open) { CommentsSheet(model: model) }
@@ -92,7 +92,7 @@ struct CommentsBlock: View {
             Text("댓글은 유튜브 공식 방식으로 가져와서 구글 로그인이 필요해요.").font(Pro.medium.font(13)).foregroundStyle(.secondary)
             Button { Task { await account.signIn() } } label: { Label(account.busy ? "로그인 중…" : "Google로 로그인", systemImage: "person.crop.circle").frame(minHeight: 44) }
                 .buttonStyle(.bordered).disabled(account.busy)
-            if let m = account.message { Text(m).font(.footnote).foregroundStyle(.red) }
+            if let m = account.message ?? model.error { Text(m).font(.footnote).foregroundStyle(.red) }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

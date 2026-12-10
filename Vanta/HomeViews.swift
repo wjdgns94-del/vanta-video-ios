@@ -74,7 +74,7 @@ struct HomeView: View {
                     .font(Pro.medium.font(15)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             VStack(spacing: 12) {
-                Button { tab = 1 } label: { Label("영상·채널 검색", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
+                Button { search = true } label: { Label("영상·채널 검색", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).tint(Brand.accent).foregroundStyle(.black).controlSize(.large) // black on the accent colour is about 8:1 (white was 2.5:1)
                 ImportSubsButton(title: "구독 목록 가져오기").buttonStyle(.bordered).controlSize(.large)
             }
@@ -117,7 +117,7 @@ struct SubscriptionsTab: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if !lib.subs.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 16) {
+                            LazyHStack(spacing: 16) { // lazy: only the channels on screen fetch their picture
                                 ForEach(lib.subs) { c in
                                     NavigationLink(value: c) {
                                         VStack(spacing: 6) {
