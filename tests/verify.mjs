@@ -24,6 +24,17 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
   ok(entries.length >= 5 && entries.every(e => /<yt:videoId>[\w-]{11}<\/yt:videoId>/.test(e) && /<published>/.test(e) && /media:statistics views="\d+"/.test(e)), `channel feed: ${entries.length} entries with id, date, views`);
   ok(entries.some(e => e.includes('/shorts/')) && entries.some(e => e.includes('watch?v=')), 'channel feed: shorts links are distinguishable (/shorts/)');
 }
+// 2b. related list on the watch page: same path Services.swift walks (the home "추천" list)
+{
+  const h = await (await fetch('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  const a = h.indexOf('var ytInitialData = '), b = h.indexOf(';</script>', a);
+  let d; try { d = JSON.parse(h.slice(a + 20, b)); } catch { d = null; }
+  const cards = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (o.lockupViewModel) cards.push(o.lockupViewModel); else Object.values(o).forEach(w); } })(d?.contents?.twoColumnWatchNextResults?.secondaryResults);
+  const v = cards.filter(c => c.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO');
+  const m = c => c.metadata?.lockupMetadataViewModel;
+  ok(v.length >= 8 && v.every(c => /^[\w-]{11}$/.test(c.contentId) && m(c)?.title?.content && m(c).metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content), `related: ${v.length} video cards with id, title, channel`);
+  ok(v.filter(c => m(c).image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId?.startsWith('UC')).length >= v.length - 2, 'related: channel id from the avatar link');
+}
 // 3. static rules
 const code = (swift.replace(src['Account.swift'], '') + src['player.js']).split(String.fromCharCode(10)).filter(l => !/^\s*(\/\/|\*)/.test(l)).join(String.fromCharCode(10)); // comments may say what we avoid
 ok(!/googleapis\.com|AIza|youtubei\/|client_secret|api_key/i.test(code), 'no Data API / youtubei / key outside Account.swift (the Google sign-in file)');
@@ -79,5 +90,13 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(/transform:none!important/.test(js) && /contain:none!important/.test(js), 'player.js neutralises ancestor transform/contain so the fixed video fills the screen');
   ok(!/absoluteString\.hasPrefix\(Self\.origin\)/.test(e) && /cc_load_policy:0/.test(e), 'embed: origin compared by host, captions not forced on');
   ok(/Close|닫기/.test(src['PlayerViews.swift']) && /failureView/.test(src['PlayerViews.swift']) && !/점검 신호를 남겼어요/.test(src['PlayerViews.swift']), 'failure screen has close + small buttons, no internal wording');
+}
+// device report fixes (1210, 2nd)
+{
+  const v = src['PlayerViews.swift'], s = src['PlayerStore.swift'];
+  ok(/Math\.abs\(v\.currentTime - lastT\)/.test(src['player.js']), 'a backward seek is not counted as a stall');
+  ok(!/@Published private\(set\) var (position|duration)/.test(s) && /@ObservedObject var clock: PlayerClock/.test(v), 'playback time redraws only the scrubber, not every screen');
+  ok(!/highPriorityGesture/.test(v), 'double tap on the video does not take taps away from the buttons');
+  ok((src['PlayerEngine.swift'].match(/preferredContentMode = \.mobile/g) || []).length === 2, 'both players ask for the mobile page on iPad');
 }
 process.exit(fail ? 1 : 0);

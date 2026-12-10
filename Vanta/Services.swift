@@ -61,6 +61,56 @@ enum SearchService {
     }
 }
 
+/// YouTube's own "related" list from a video's public watch page (the list beside the player). No key, no sign-in.
+/// shortcut: reads lockupViewModel cards; if that markup changes the list comes back empty and the app sends a related_parse_fail signal.
+enum RelatedService {
+    static func related(_ videoID: String) async throws -> [Video] {
+        guard isVideoID(videoID) else { return [] }
+        let data = try await fetch(URL(string: "https://www.youtube.com/watch?v=\(videoID)")!)
+        guard let html = String(data: data, encoding: .utf8), let root = SearchService.initialData(html) else { throw ServiceError.parseFailed }
+        return videos(in: dig(root, "contents", "twoColumnWatchNextResults", "secondaryResults") ?? [String: Any]())
+    }
+
+    private static func dig(_ o: Any?, _ keys: String...) -> Any? {
+        keys.reduce(o) { ($0 as? [String: Any])?[$1] }
+    }
+
+    static func videos(in root: Any) -> [Video] {
+        var out: [Video] = []
+        func walk(_ o: Any) {
+            if let a = o as? [Any] { a.forEach(walk); return }
+            guard let d = o as? [String: Any] else { return }
+            guard let l = d["lockupViewModel"] as? [String: Any] else { d.values.forEach(walk); return }
+            let meta = dig(l, "metadata", "lockupMetadataViewModel")
+            guard l["contentType"] as? String == "LOCKUP_CONTENT_TYPE_VIDEO", let id = l["contentId"] as? String, isVideoID(id),
+                  let title = dig(meta, "title", "content") as? String else { return }
+            let rows = (dig(meta, "metadata", "contentMetadataViewModel", "metadataRows") as? [[String: Any]] ?? []).map { row in
+                (row["metadataParts"] as? [[String: Any]] ?? []).compactMap { dig($0, "text", "content") as? String }
+            }
+            let badges = (dig(l, "contentImage", "thumbnailViewModel", "overlays") as? [[String: Any]] ?? [])
+                .flatMap { dig($0, "thumbnailBottomOverlayViewModel", "badges") as? [[String: Any]] ?? [] }
+            let time = badges.compactMap { dig($0, "thumbnailBadgeViewModel", "text") as? String }.first { $0.contains(":") }
+            let stats = rows.count > 1 ? rows[1] : []
+            let channel = dig(meta, "image", "decoratedAvatarViewModel", "rendererContext", "commandContext", "onTap", "innertubeCommand", "browseEndpoint", "browseId") as? String
+            out.append(Video(id: id, title: title, channelName: rows.first?.first ?? "", channelID: channel, duration: time,
+                             views: stats.count > 1 ? "조회수 " + stats[0] + "회" : nil, published: stats.last))
+        }
+        walk(root)
+        return out
+    }
+
+    /// One list out of several: take turns between seeds, drop repeats and anything already seen.
+    static func mix(_ lists: [[Video]], excluding seen: Set<String>, limit: Int = 60) -> [Video] {
+        var out: [Video] = [], used = seen
+        for i in 0..<(lists.map(\.count).max() ?? 0) {
+            for l in lists where i < l.count && out.count < limit {
+                if used.insert(l[i].id).inserted { out.append(l[i]) }
+            }
+        }
+        return out
+    }
+}
+
 enum ServiceError: Error { case parseFailed }
 
 /// A channel's latest uploads from its public RSS feed. Shorts are left out (their link is /shorts/).

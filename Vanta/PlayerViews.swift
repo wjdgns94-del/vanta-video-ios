@@ -11,14 +11,15 @@ struct PlayerLayer: View {
     @State private var channelSheet: Channel?
     @State private var drag: CGFloat = 0
     @State private var flash: Double?
+    @State private var padFull = false // iPad cannot be rotated by the app: full screen is a layout change there
 
     var body: some View {
         // The reader keeps the safe area (so `safe` holds the real notch / home-bar insets); the content below is laid out on the whole screen and moved back by `safe`.
         GeometryReader { o in
             let safe = o.safeAreaInsets
             let W = o.size.width + safe.leading + safe.trailing, H = o.size.height + safe.top + safe.bottom
-            let landscape = W > H && W < 1000 // iPad keeps the portrait-style page at any rotation
             let full = player.expanded
+            let landscape = (W > H && W < 1000) || (full && padFull) // iPad keeps the portrait-style page at any rotation unless asked for full screen
             let vw: CGFloat = full ? W : 104
             let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
             let fullH: CGFloat = landscape ? H : portraitH
@@ -59,7 +60,7 @@ struct PlayerLayer: View {
                         else if dy < -90, !landscape { rotate(toLandscape: true) } // swipe up = full screen
                         withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
                     }, including: full ? .all : .none)
-                    .highPriorityGesture(SpatialTapGesture(count: 2).onEnded { v in
+                    .gesture(SpatialTapGesture(count: 2).onEnded { v in
                         guard full, player.path != .failed else { return }
                         let x = v.location.x / max(vw, 1)
                         if x < 0.4 { skipFlash(-10) } else if x > 0.6 { skipFlash(10) } else { player.toggle() }
@@ -79,7 +80,8 @@ struct PlayerLayer: View {
         .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
         .onChange(of: player.isPlaying) { _, _ in kick() }
         .onChange(of: player.current) { _, _ in showControls = true; kick() }
-        .statusBarHidden(player.expanded && player.current != nil && UIScreen.main.bounds.width > UIScreen.main.bounds.height)
+        .onChange(of: player.expanded) { _, on in if !on { padFull = false } }
+        .statusBarHidden(player.expanded && player.current != nil && (padFull || (UIDevice.current.userInterfaceIdiom == .phone && UIScreen.main.bounds.width > UIScreen.main.bounds.height)))
     }
 
     /// Top edge of the tab bar when it sits in the lower half of the window; nil when there is none there (hidden, or on top as on iPad).
@@ -118,7 +120,8 @@ struct PlayerLayer: View {
 
     /// Full screen = turn the app to landscape (the layout already goes full bleed there); back = portrait.
     private func rotate(toLandscape: Bool) {
-        guard UIDevice.current.userInterfaceIdiom == .phone, let s = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        if UIDevice.current.userInterfaceIdiom != .phone { withAnimation(reduceMotion ? nil : .snappy) { padFull = toLandscape }; return }
+        guard let s = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         s.requestGeometryUpdate(.iOS(interfaceOrientations: toLandscape ? .landscape : .portrait)) { _ in }
     }
 
@@ -144,7 +147,7 @@ struct PlayerLayer: View {
                             roundButton("chevron.down", label: "작게") { player.expanded = false }
                             if landscape { Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.white) }
                             Spacer()
-                            if UIDevice.current.userInterfaceIdiom == .phone { roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) } }
+                            roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) }
                             if player.path == .watch { roundButton("pip.enter", label: "화면 속 화면") { player.pip() } }
                             speedMenu
                         }
@@ -160,7 +163,7 @@ struct PlayerLayer: View {
                             roundButton("goforward.10", size: 22, label: "10초 앞으로") { player.skip(10) }
                         }
                         Spacer()
-                        Scrubber().padding(.horizontal, 16).padding(.bottom, landscape ? 18 : 8)
+                        Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, landscape ? 18 : 8)
                     }
                     .transition(.opacity)
                 }
@@ -291,10 +294,11 @@ struct AddChip: View {
 struct Scrubber: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var player: PlayerStore
+    @ObservedObject var clock: PlayerClock
     @State private var dragging: Double?
     var body: some View {
-        let dur = max(player.duration, 1)
-        let pos = dragging ?? player.position
+        let dur = max(clock.duration, 1)
+        let pos = dragging ?? clock.position
         VStack(spacing: 6) {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -312,13 +316,13 @@ struct Scrubber: View {
             HStack {
                 Text(timeString(pos)).font(.system(size: 12, weight: .medium).monospacedDigit())
                 Spacer()
-                Text(timeString(player.duration)).font(.system(size: 12, weight: .medium).monospacedDigit())
+                Text(timeString(clock.duration)).font(.system(size: 12, weight: .medium).monospacedDigit())
             }
             .foregroundStyle(.white.opacity(0.85))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("재생 위치")
-        .accessibilityValue("\(timeString(pos)) / \(timeString(player.duration))")
+        .accessibilityValue("\(timeString(pos)) / \(timeString(clock.duration))")
         .accessibilityAdjustableAction { d in player.skip(d == .increment ? 10 : -10) }
     }
 }

@@ -3,6 +3,13 @@ import AVFoundation
 import MediaPlayer
 import WebKit
 
+/// Time moves 3 times a second. Only the scrubber watches it: publishing it from PlayerStore redrew every screen (and its glass) on each tick.
+@MainActor
+final class PlayerClock: ObservableObject {
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+}
+
 @MainActor
 final class PlayerStore: ObservableObject {
     enum Path { case watch, embed, failed }
@@ -11,8 +18,9 @@ final class PlayerStore: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published private(set) var adActive = false      // an ad is being skipped: the app covers the video meanwhile
-    @Published private(set) var position: Double = 0
-    @Published private(set) var duration: Double = 0
+    let clock = PlayerClock()
+    private(set) var position: Double { get { clock.position } set { clock.position = newValue } }
+    private(set) var duration: Double { get { clock.duration } set { clock.duration = newValue } }
     @Published private(set) var queue: [Video] = []
     @Published private(set) var path = Path.watch
     @Published private(set) var failure: String?      // set when every way of playing failed
@@ -218,8 +226,9 @@ final class PlayerStore: ObservableObject {
                 let seen = (code == 152 && snap["text", default: ""].range(of: "not a bot|봇이 아|로봇이 아|unusual traffic", options: [.regularExpression, .caseInsensitive]) != nil) ? 151 : code
                 self.watchCode = seen
                 Signals.send("play_fail", stage: stage, code: seen, videoID: v.id, detail: self.lastDiag)
+                let at = self.pendingSeek ?? self.position // keep the place when the watch page dies mid-video
                 self.yt.stop(); self.path = .embed; self.position = 0; self.isLoading = true; self.isPlaying = false
-                self.embed.load(videoID: v.id, start: self.pendingSeek ?? 0)
+                self.embed.load(videoID: v.id, start: at)
                 Signals.send("embed_fallback", stage: "embed", videoID: v.id)
                 self.log("공식 임베드로 다시 시도 (광고가 나올 수 있어요)")
                 self.arm(v, seconds: 12)

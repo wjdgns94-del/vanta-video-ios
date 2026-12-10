@@ -9,6 +9,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var history: [HistoryEntry] = []
     @Published private(set) var feed: [Video] = []
+    @Published private(set) var recommended: [Video] = []
+    @Published private(set) var recommending = false
+    private(set) var lastRecommend: Date?
     @Published private(set) var refreshing = false
     @Published private(set) var feedFailed = 0 // channels whose feed could not be read in the last refresh
     @Published private(set) var lastRefresh: Date?
@@ -18,7 +21,7 @@ final class LibraryStore: ObservableObject {
 
     init() {
         subs = Self.read("vanta.subs"); saved = Self.read("vanta.saved"); playlists = Self.read("vanta.playlists")
-        history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); remote = Self.read("vanta.remote")
+        history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); recommended = Self.read("vanta.recommended"); remote = Self.read("vanta.remote")
         liked = Set(UserDefaults.standard.stringArray(forKey: "vanta.liked") ?? [])
         lastRefresh = UserDefaults.standard.object(forKey: "vanta.feedAt") as? Date
         #if DEBUG
@@ -49,7 +52,7 @@ final class LibraryStore: ObservableObject {
         for i in out.indices { if let old = remote.first(where: { $0.ytID == out[i].ytID }) { out[i].id = old.id } } // keep ids stable so open screens stay valid
         remote = out; liked = ids
         Self.write(subs, "vanta.subs"); Self.write(remote, "vanta.remote"); UserDefaults.standard.set(Array(ids), forKey: "vanta.liked")
-        Task { await refreshFeed() }
+        Task { await refreshFeed(); await refreshRecommended() }
     }
     func clearRemote() {
         remote = []; liked = []
@@ -81,6 +84,29 @@ final class LibraryStore: ObservableObject {
         if r.videos.isEmpty && r.failed == subs.count { Signals.send("feed_fail", detail: ["channels": "\(subs.count)"]); return } // keep the cached feed
         feed = Array(r.videos.prefix(120)); lastRefresh = Date()
         Self.write(feed, "vanta.feed"); UserDefaults.standard.set(lastRefresh, forKey: "vanta.feedAt")
+    }
+
+    // MARK: recommendations
+    /// "추천": YouTube's related lists for what was watched, liked and saved here (new uploads from subscriptions fill in when that is little).
+    /// The official API has no personal home feed, so this is the closest thing to it without it.
+    func refreshRecommended() async {
+        guard !recommending else { return }
+        let liked = remote.first { $0.ytID == "LL" }?.videos ?? []
+        var seen = Set<String>()
+        let seeds = (history.prefix(3).map(\.id) + liked.prefix(2).map(\.id) + saved.prefix(1).map(\.id) + feed.prefix(3).map(\.id))
+            .filter { seen.insert($0).inserted }.prefix(5)
+        guard !seeds.isEmpty else { return }
+        recommending = true; defer { recommending = false }
+        let lists = await withTaskGroup(of: (Int, [Video]).self, returning: [[Video]].self) { g in
+            for (i, id) in seeds.enumerated() { g.addTask { (i, (try? await RelatedService.related(id)) ?? []) } }
+            var out = Array(repeating: [Video](), count: seeds.count)
+            for await (i, v) in g { out[i] = v }
+            return out
+        }
+        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(seeds))
+        if mixed.isEmpty { Signals.send("related_parse_fail", detail: ["seeds": "\(seeds.count)"]); return } // keep the cached list
+        recommended = mixed; lastRecommend = Date()
+        Self.write(recommended, "vanta.recommended")
     }
 
     // MARK: saved + playlists

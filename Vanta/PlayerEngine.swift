@@ -6,7 +6,7 @@ import WebKit
 /// shortcut: depends on YouTube's page markup (see player.js); breakage is reported through Signals (ad_leak, script_not_injected, play_fail).
 @MainActor
 final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
-    static let scriptRev = 1 // keep equal to REV in player.js (tests/verify.mjs checks)
+    static let scriptRev = 2 // keep equal to REV in player.js (tests/verify.mjs checks)
     let webView: WKWebView
     var onState: ((Int) -> Void)?
     var onTick: ((Double, Double, Bool) -> Void)?
@@ -46,6 +46,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.allowsPictureInPictureMediaPlayback = true
         cfg.userContentController = ucc
+        cfg.defaultWebpagePreferences.preferredContentMode = .mobile // iPad would otherwise treat the page as desktop while we send an iPhone agent
         let src = Bundle.main.url(forResource: "player", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         if let src { ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world)) }
         ucc.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
@@ -175,6 +176,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.allowsPictureInPictureMediaPlayback = true
+        cfg.defaultWebpagePreferences.preferredContentMode = .mobile
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 220), configuration: cfg)
         super.init()
         // The page script cannot reach the app directly (the player iframe is same-origin with it): it posts a window message, and this
@@ -205,7 +207,7 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';tag.onerror=function(){post({e:'error',v:150})};document.head.appendChild(tag);
         window.onYouTubeIframeAPIReady=function(){pl=new YT.Player('p',{width:'100%',height:'100%',videoId:'\(id)',
           playerVars:{playsinline:1,autoplay:1,controls:0,cc_load_policy:0,rel:0,fs:0,disablekb:1,iv_load_policy:3,start:\(Int(start)),origin:'\(Self.origin)'},
-          events:{onReady:function(e){e.target.unMute();e.target.playVideo()},
+          events:{onReady:function(e){e.target.unloadModule&&e.target.unloadModule('captions');e.target.unMute();e.target.playVideo()},
                   onStateChange:function(e){var s=e.data;post({e:'state',v:(s===-1||s===5)?3:s})},
                   onError:function(e){post({e:'yterror',v:e.data})}}})};
         setInterval(function(){if(pl&&pl.getCurrentTime&&pl.isMuted){if(pl.isMuted()&&pl.getPlayerState()===1)pl.unMute();post({e:'tick',t:pl.getCurrentTime(),d:pl.getDuration(),m:pl.isMuted()})}},400);

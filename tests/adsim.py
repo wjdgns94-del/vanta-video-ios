@@ -31,6 +31,6 @@ with sync_playwright() as p:
     pg2.wait_for_timeout(9500)
     m2 = pg2.evaluate("window.__msgs"); leak = [x for x in m2 if x.get("k") == "ad_leak"]
     ok(len(leak) == 1, "ad_leak sent exactly once")
-    ok(bool(leak) and leak[0]["d"].get("rev") == 1 and "ad-showing" in leak[0]["d"].get("adClasses", "") and leak[0]["d"].get("skipBtn") is False, "ad_leak carries rev, ad classes, skipBtn=false")
+    ok(bool(leak) and leak[0]["d"].get("rev") == int(JS.split("var REV = ")[1].split(";")[0]) and "ad-showing" in leak[0]["d"].get("adClasses", "") and leak[0]["d"].get("skipBtn") is False, "ad_leak carries rev, ad classes, skipBtn=false")
     b.close()
 sys.exit(1 if fail else 0)

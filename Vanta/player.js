@@ -4,7 +4,7 @@
 // shortcut: relies on YouTube's player markup (.ad-showing, skip-button classes). When YouTube changes it, the app sends an
 // ad_leak / ad_seen signal (see Signals.swift); update the selectors here and bump REV.
 (function () {
-  var REV = 1;
+  var REV = 2;
   if (window.__vanta || location.protocol === 'about:') return;
   window.__vanta = 1;
   function post(o) { try { window.webkit.messageHandlers.yt.postMessage(o); } catch (e) {} }
@@ -126,7 +126,7 @@
     if (v.muted && !userPaused) { v.muted = false; v.volume = 1; var u = document.querySelector('.ytp-unmute'); if (u) u.click(); }
     if (v.paused && !userPaused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
     state(v.paused ? (userPaused ? 2 : 3) : (v.readyState < 3 ? 3 : 1));
-    if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; } else if (!userPaused) { stuck += 0.3; if (stuck > 10) fail(152); }
+    if (Math.abs(v.currentTime - lastT) > 0.05) { lastT = v.currentTime; stuck = 0; } else if (!userPaused) { stuck += 0.3; if (stuck > 10) fail(152); }
     post({ e: 'tick', t: v.currentTime, d: v.duration, m: v.muted, w: v.videoWidth, h: v.videoHeight });
   }, 300);
 })();

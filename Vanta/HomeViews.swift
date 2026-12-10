@@ -6,24 +6,28 @@ struct HomeView: View {
     @EnvironmentObject var lib: LibraryStore
     @AppStorage("vanta.tab") private var tab = 0
     @State private var openChannel: Channel? // only the simulator-screenshot run sets this from outside
+    @State private var shelf = 0 // 0 recommended, 1 subscriptions
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
-                    if lib.subs.isEmpty && lib.history.isEmpty { welcome } else { content }
+                    if lib.subs.isEmpty && lib.history.isEmpty && lib.saved.isEmpty && lib.remote.isEmpty { welcome } else { content }
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
-            .refreshable { await lib.refreshFeed() }
+            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended() }
             .navigationTitle("홈")
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
             #if DEBUG
             .task { if UserDefaults.standard.bool(forKey: "vanta.openChannel") { try? await Task.sleep(nanoseconds: 6_000_000_000); openChannel = lib.subs.first } }
             #endif
-            .task { if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() } }
+            .task(id: lib.history.first?.id) { // also runs after the first video, so the list appears without a pull
+                if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
+                if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
+            }
         }
     }
 
@@ -54,8 +58,15 @@ struct HomeView: View {
             .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
         }
         VStack(alignment: .leading, spacing: 14) {
-            HStack { SectionTitle(text: "새 영상"); if lib.refreshing { ProgressView().controlSize(.small) } }
-            if lib.feed.isEmpty {
+            HStack(spacing: 12) {
+                Picker("보기", selection: $shelf) { Text("추천").tag(0); Text("구독 새 영상").tag(1) }.pickerStyle(.segmented).frame(maxWidth: 360)
+                if (shelf == 0 ? lib.recommending : lib.refreshing) { ProgressView().controlSize(.small) }
+            }
+            if shelf == 0 {
+                if !lib.recommended.isEmpty { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.recommended) { VideoCard(video: $0, list: lib.recommended) } } }
+                else if lib.recommending { Color.clear.frame(height: 200) }
+                else { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
+            } else if lib.feed.isEmpty {
                 if lib.refreshing { Color.clear.frame(height: 200) }
                 else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
             } else {
