@@ -114,7 +114,7 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(/shortAxis = abs\(t\.width\) > abs\(t\.height\) \* 1\.3 \? 2 : 1/.test(v) && /player\.close\(\); dragX = 0/.test(v), 'Shorts: sideways swipe closes, direction locked per drag so it never mixes with up/down');
   ok(/let safeTop: CGFloat = landscape \|\| short/.test(v) && /let safeBottom: CGFloat = landscape \|\| short \? safe\.bottom/.test(v) && /contentMargins\(\.bottom, bottom \+ 12/.test(v), 'safe areas: Shorts/landscape controls clear the notch and home bar; detail list clears the home bar');
   ok(/channelSheet = nil/.test(v) && /CommentsBlock\(video: v\)/.test(v), 'channel sheet closes when a video is picked in it; comments row under the video');
-  ok(/lineLimit\(2, reservesSpace: true\)/.test(src['Components.swift']) && /ChannelAvatar\(name: video\.channelName/.test(src['Components.swift']), 'cards: two title lines reserved (rows line up), channel picture from the list or the channel page');
+  ok(/lineLimit\(2, reservesSpace: sizeClass == \.regular\)/.test(src['Components.swift']) && /ChannelAvatar\(name: video\.channelName/.test(src['Components.swift']), 'cards: iPad grid reserves two title lines (rows line up), phone does not, channel picture from the list or the channel page');
   ok(/commentThreads/.test(src['Account.swift']) && !/commentThreads/.test(swift.replace(src['Account.swift'], '')), 'comments come only through the signed-in Data API (Account.swift)');
 }
 // 3. channel page (3 MB): picture, name, subscriber count; related + search lists carry the channel picture

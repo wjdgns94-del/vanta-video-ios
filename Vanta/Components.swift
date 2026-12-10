@@ -82,6 +82,7 @@ extension View { func videoMenu(_ v: Video) -> some View { modifier(VideoMenu(vi
 struct VideoCard: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let video: Video
     let list: [Video]
     private var watched: Double? { lib.history.first { $0.id == video.id }.map(\.progress).flatMap { $0 > 0.02 && $0 < 0.94 ? $0 : nil } }
@@ -96,8 +97,8 @@ struct VideoCard: View {
                 HStack(alignment: .top, spacing: 12) {
                     ChannelAvatar(name: video.channelName, id: video.channelID, url: lib.subs.first { $0.id == video.channelID }?.avatar ?? video.avatar, size: 36)
                     VStack(alignment: .leading, spacing: 3) {
-                        // two lines always reserved: a one-line title next to a two-line one made the grid's rows (channel line, views) sit at different heights
-                        Text(video.title).font(Pro.semibold.font(16, relativeTo: .body)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading).foregroundStyle(.primary)
+                        // iPad grid (several columns side by side): two lines reserved so the channel line and views of neighbouring cards line up; a phone has one column, no gap
+                        Text(video.title).font(Pro.semibold.font(16, relativeTo: .body)).lineLimit(2, reservesSpace: sizeClass == .regular).multilineTextAlignment(.leading).foregroundStyle(.primary)
                         Text([video.channelName, video.meta].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).lineLimit(1)
                     }
