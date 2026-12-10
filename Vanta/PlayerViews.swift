@@ -10,6 +10,7 @@ struct PlayerLayer: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var channelSheet: Channel?
     @State private var drag: CGFloat = 0
+    @State private var flash: Double?
 
     var body: some View {
         // The reader keeps the safe area (so `safe` holds the real notch / home-bar insets); the content below is laid out on the whole screen and moved back by `safe`.
@@ -51,11 +52,22 @@ struct PlayerLayer: View {
                     .frame(width: vw, height: vh)
                     .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
                     .offset(x: vx, y: vy + (full ? max(0, drag) : 0))
-                    .gesture(DragGesture().onChanged { drag = $0.translation.height }.onEnded { v in
-                        if v.translation.height > 90 { player.expanded = false }
+                    // Global space: the view moves with the finger (offset), so a local translation would shrink while dragging and never pass the threshold.
+                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { if !landscape { drag = $0.translation.height } }.onEnded { v in
+                        let dy = v.translation.height
+                        if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
+                        else if dy < -90, !landscape { rotate(toLandscape: true) } // swipe up = full screen
                         withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
                     }, including: full ? .all : .none)
+                    .highPriorityGesture(SpatialTapGesture(count: 2).onEnded { v in
+                        guard full, player.path != .failed else { return }
+                        let x = v.location.x / max(vw, 1)
+                        if x < 0.4 { skipFlash(-10) } else if x > 0.6 { skipFlash(10) } else { player.toggle() }
+                    })
                     .onTapGesture { if full { toggleControls() } else { player.expanded = true } }
+                    .overlay(alignment: .center) {
+                        if let f = flash, full { Text(f > 0 ? "+10초" : "-10초").font(Pro.semibold.font(17)).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44).glassSurface(Capsule()).transition(.opacity).allowsHitTesting(false) }
+                    }
                     if !full { miniBar(x: vx + vw + 12, y: vy, h: vh, W: W) }
                 }
             }
@@ -98,6 +110,18 @@ struct PlayerLayer: View {
         .transition(.opacity)
     }
 
+    private func skipFlash(_ by: Double) {
+        player.skip(by)
+        withAnimation(.easeOut(duration: 0.15)) { flash = by }
+        Task { try? await Task.sleep(nanoseconds: 700_000_000); withAnimation(.easeOut(duration: 0.2)) { flash = nil } }
+    }
+
+    /// Full screen = turn the app to landscape (the layout already goes full bleed there); back = portrait.
+    private func rotate(toLandscape: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let s = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        s.requestGeometryUpdate(.iOS(interfaceOrientations: toLandscape ? .landscape : .portrait)) { _ in }
+    }
+
     private func toggleControls() { withAnimation(.easeOut(duration: 0.2)) { showControls.toggle() }; kick() }
     private func kick() {
         hideTask?.cancel()
@@ -120,6 +144,7 @@ struct PlayerLayer: View {
                             roundButton("chevron.down", label: "작게") { player.expanded = false }
                             if landscape { Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.white) }
                             Spacer()
+                            if UIDevice.current.userInterfaceIdiom == .phone { roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) } }
                             if player.path == .watch { roundButton("pip.enter", label: "화면 속 화면") { player.pip() } }
                             speedMenu
                         }
