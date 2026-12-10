@@ -17,13 +17,14 @@ struct HomeView: View {
                 .padding(.horizontal, 16).padding(.top, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
-            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended() }
+            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended(); if shelf == 2 { await lib.refreshShorts() } }
             .navigationTitle("홈")
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
             #if DEBUG
             .task { if UserDefaults.standard.bool(forKey: "vanta.openChannel") { try? await Task.sleep(nanoseconds: 6_000_000_000); openChannel = lib.subs.first } }
             #endif
+            .task(id: shelf) { if shelf == 2, lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } }
             .task(id: lib.history.first?.id) { // also runs after the first video, so the list appears without a pull
                 if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
                 if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
@@ -59,13 +60,17 @@ struct HomeView: View {
         }
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Picker("보기", selection: $shelf) { Text("추천").tag(0); Text("구독 새 영상").tag(1) }.pickerStyle(.segmented).frame(maxWidth: 360)
-                if (shelf == 0 ? lib.recommending : lib.refreshing) { ProgressView().controlSize(.small) }
+                Picker("보기", selection: $shelf) { Text("추천").tag(0); Text("구독 새 영상").tag(1); Text("쇼츠").tag(2) }.pickerStyle(.segmented).frame(maxWidth: 360)
+                if (shelf == 0 ? lib.recommending : shelf == 1 ? lib.refreshing : lib.shortsLoading) { ProgressView().controlSize(.small) }
             }
             if shelf == 0 {
                 if !lib.recommended.isEmpty { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.recommended) { VideoCard(video: $0, list: lib.recommended) } } }
                 else if lib.recommending { Color.clear.frame(height: 200) }
                 else { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
+            } else if shelf == 2 {
+                if !lib.shorts.isEmpty { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(lib.shorts) { ShortCard(video: $0, list: lib.shorts) } } }
+                else if lib.shortsLoading { Color.clear.frame(height: 200) }
+                else { EmptyState(symbol: "play.square.stack", title: "아직 쇼츠 추천이 없어요", detail: "영상을 한 편 보거나 채널을 구독하면 그 기록으로 골라 드려요.") }
             } else if lib.feed.isEmpty {
                 if lib.refreshing { Color.clear.frame(height: 200) }
                 else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
@@ -92,6 +97,31 @@ struct HomeView: View {
             }
         }
         .padding(.top, 70).padding(.horizontal, 12).frame(maxWidth: 420).frame(maxWidth: .infinity)
+    }
+}
+
+/// Tall card for a Short: tap opens the full-screen Shorts player on this list.
+struct ShortCard: View {
+    @EnvironmentObject var player: PlayerStore
+    let video: Video
+    let list: [Video]
+    var body: some View {
+        Button { player.play(video, in: list); player.expanded = true } label: {
+            Color(white: 0.14).aspectRatio(9 / 16, contentMode: .fit)
+                .overlay { AsyncImage(url: video.thumbShort) { p in if case .success(let i) = p { i.resizable().scaledToFill() } } }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(video.title).font(Pro.semibold.font(13, relativeTo: .footnote)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.white)
+                        if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(11, relativeTo: .caption2)).lineLimit(1).foregroundStyle(.white.opacity(0.85)) }
+                    }
+                    .padding(8).padding(.top, 24).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.97))
+        .accessibilityLabel("쇼츠, \(video.title)")
     }
 }
 

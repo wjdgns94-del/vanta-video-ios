@@ -111,6 +111,41 @@ enum RelatedService {
     }
 }
 
+/// Shorts from public pages: a channel's Shorts tab and search results for "<words> #shorts". No key, no sign-in.
+/// shortcut: reads shortsLockupViewModel cards; if that markup changes the list is empty and the app sends a shorts_parse_fail signal.
+enum ShortsService {
+    static func channel(_ id: String, name: String) async throws -> [Video] {
+        guard id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return [] }
+        return try await page(URL(string: "https://www.youtube.com/channel/\(id)/shorts")!, channel: (id, name))
+    }
+    static func search(_ words: String) async throws -> [Video] {
+        var c = URLComponents(string: "https://www.youtube.com/results")!
+        c.queryItems = [.init(name: "search_query", value: String(words.prefix(40)) + " #shorts")]
+        return try await page(c.url!, channel: nil)
+    }
+    private static func page(_ url: URL, channel: (id: String, name: String)?) async throws -> [Video] {
+        guard let html = String(data: try await fetch(url), encoding: .utf8), let root = SearchService.initialData(html) else { throw ServiceError.parseFailed }
+        return videos(in: root, channel: channel)
+    }
+
+    static func videos(in root: Any, channel: (id: String, name: String)? = nil) -> [Video] {
+        var out: [Video] = []
+        func dig(_ o: Any?, _ keys: String...) -> Any? { keys.reduce(o) { ($0 as? [String: Any])?[$1] } }
+        func walk(_ o: Any) {
+            if let a = o as? [Any] { a.forEach(walk); return }
+            guard let d = o as? [String: Any] else { return }
+            guard let l = d["shortsLockupViewModel"] as? [String: Any] else { d.values.forEach(walk); return }
+            guard let id = dig(l, "onTap", "innertubeCommand", "reelWatchEndpoint", "videoId") as? String, isVideoID(id),
+                  let title = dig(l, "overlayMetadata", "primaryText", "content") as? String else { return }
+            let parts = dig(l, "overlayMetadata", "secondRow", "metadataParts") as? [[String: Any]] ?? []
+            let stats = parts.first.flatMap { dig($0, "text", "content") as? String }
+            out.append(Video(id: id, title: title, channelName: channel?.name ?? "", channelID: channel?.id, views: stats, short: true))
+        }
+        walk(root)
+        return out
+    }
+}
+
 enum ServiceError: Error { case parseFailed }
 
 /// A channel's latest uploads from its public RSS feed. Shorts are left out (their link is /shorts/).

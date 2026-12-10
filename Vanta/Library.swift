@@ -11,6 +11,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var feed: [Video] = []
     @Published private(set) var recommended: [Video] = []
     @Published private(set) var recommending = false
+    @Published private(set) var shorts: [Video] = []
+    @Published private(set) var shortsLoading = false
+    private(set) var lastShorts: Date?
     private(set) var lastRecommend: Date?
     @Published private(set) var refreshing = false
     @Published private(set) var feedFailed = 0 // channels whose feed could not be read in the last refresh
@@ -21,7 +24,7 @@ final class LibraryStore: ObservableObject {
 
     init() {
         subs = Self.read("vanta.subs"); saved = Self.read("vanta.saved"); playlists = Self.read("vanta.playlists")
-        history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); recommended = Self.read("vanta.recommended"); remote = Self.read("vanta.remote")
+        history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); recommended = Self.read("vanta.recommended"); shorts = Self.read("vanta.shorts"); remote = Self.read("vanta.remote")
         liked = Set(UserDefaults.standard.stringArray(forKey: "vanta.liked") ?? [])
         lastRefresh = UserDefaults.standard.object(forKey: "vanta.feedAt") as? Date
         #if DEBUG
@@ -107,6 +110,33 @@ final class LibraryStore: ObservableObject {
         if mixed.isEmpty { Signals.send("related_parse_fail", detail: ["seeds": "\(seeds.count)"]); return } // keep the cached list
         recommended = mixed; lastRecommend = Date()
         Self.write(recommended, "vanta.recommended")
+    }
+
+    /// "쇼츠": Shorts from the channels you watched, liked, saved and subscribe to, plus Shorts found by the titles you watched last.
+    /// YouTube has no public "your Shorts feed", so this follows your history here instead of your account's.
+    func refreshShorts() async {
+        guard !shortsLoading else { return }
+        let liked = remote.first { $0.ytID == "LL" }?.videos ?? []
+        let watched: [Video] = history.map(\.video) + liked + saved
+        var seenChannels = Set<String>()
+        var pairs: [(id: String, name: String)] = []
+        for v in watched { if let c = v.channelID { pairs.append((id: c, name: v.channelName)) } }
+        for c in subs.prefix(3) { pairs.append((id: c.id, name: c.name)) }
+        let channels = pairs.filter { seenChannels.insert($0.id).inserted }.prefix(3)
+        let words = history.prefix(2).map(\.video.title).filter { !$0.isEmpty }
+        guard !channels.isEmpty || !words.isEmpty else { return }
+        shortsLoading = true; defer { shortsLoading = false }
+        let lists = await withTaskGroup(of: (Int, [Video]).self, returning: [[Video]].self) { g in
+            for (i, c) in channels.enumerated() { g.addTask { (i, (try? await ShortsService.channel(c.id, name: c.name)) ?? []) } }
+            for (j, w) in words.enumerated() { g.addTask { (channels.count + j, (try? await ShortsService.search(w)) ?? []) } }
+            var out = Array(repeating: [Video](), count: channels.count + words.count)
+            for await (i, v) in g { out[i] = v }
+            return out
+        }
+        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)))
+        if mixed.isEmpty { Signals.send("shorts_parse_fail", detail: ["channels": "\(channels.count)", "searches": "\(words.count)"]); return } // keep the cached list
+        shorts = mixed; lastShorts = Date()
+        Self.write(shorts, "vanta.shorts")
     }
 
     // MARK: saved + playlists

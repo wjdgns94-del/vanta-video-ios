@@ -35,6 +35,14 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
   ok(v.length >= 8 && v.every(c => /^[\w-]{11}$/.test(c.contentId) && m(c)?.title?.content && m(c).metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content), `related: ${v.length} video cards with id, title, channel`);
   ok(v.filter(c => m(c).image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId?.startsWith('UC')).length >= v.length - 2, 'related: channel id from the avatar link');
 }
+// 2c. Shorts: channel Shorts tab and search page, same cards Services.swift walks
+for (const [name, url] of [['channel tab', 'https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww/shorts'], ['search', 'https://www.youtube.com/results?search_query=' + encodeURIComponent('아이유 #shorts')]]) {
+  const h = await (await fetch(url, { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  const a = h.indexOf('var ytInitialData = '), b = h.indexOf(';</script>', a);
+  let d; try { d = JSON.parse(h.slice(a + 20, b)); } catch { d = null; }
+  const cards = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (o.shortsLockupViewModel) cards.push(o.shortsLockupViewModel); else Object.values(o).forEach(w); } })(d);
+  ok(cards.length >= 5 && cards.every(c => /^[\w-]{11}$/.test(c.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId) && c.overlayMetadata?.primaryText?.content), `shorts (${name}): ${cards.length} cards with id and title`);
+}
 // 3. static rules
 const code = (swift.replace(src['Account.swift'], '') + src['player.js']).split(String.fromCharCode(10)).filter(l => !/^\s*(\/\/|\*)/.test(l)).join(String.fromCharCode(10)); // comments may say what we avoid
 ok(!/googleapis\.com|AIza|youtubei\/|client_secret|api_key/i.test(code), 'no Data API / youtubei / key outside Account.swift (the Google sign-in file)');
@@ -98,5 +106,9 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(!/@Published private\(set\) var (position|duration)/.test(s) && /@ObservedObject var clock: PlayerClock/.test(v), 'playback time redraws only the scrubber, not every screen');
   ok(!/highPriorityGesture/.test(v), 'double tap on the video does not take taps away from the buttons');
   ok((src['PlayerEngine.swift'].match(/preferredContentMode = \.mobile/g) || []).length === 2, 'both players ask for the mobile page on iPad');
+}
+{
+  const v = src['PlayerViews.swift'];
+  ok(/short \{ if dy < -90 \{ player\.next\(\)/.test(v) && /previousShort/.test(src['PlayerStore.swift']) && /thumbShort/.test(src['HomeViews.swift']), 'Shorts: full-screen player, swipe up = next, swipe down = previous, tall cards on home');
 }
 process.exit(fail ? 1 : 0);

@@ -19,19 +19,20 @@ struct PlayerLayer: View {
             let safe = o.safeAreaInsets
             let W = o.size.width + safe.leading + safe.trailing, H = o.size.height + safe.top + safe.bottom
             let full = player.expanded
+            let short = full && player.current?.short == true // Shorts fill the screen top to bottom, swipe up = next
             let landscape = (W > H && W < 1000) || (full && padFull) // iPad keeps the portrait-style page at any rotation unless asked for full screen
             let vw: CGFloat = full ? W : 104
             let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
-            let fullH: CGFloat = landscape ? H : portraitH
+            let fullH: CGFloat = landscape || short ? H : portraitH
             let vh: CGFloat = full ? fullH : 58.5
             let vx: CGFloat = full ? 0 : 12 + safe.leading
-            let fullY: CGFloat = landscape ? 0 : safe.top
+            let fullY: CGFloat = landscape || short ? 0 : safe.top
             let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 - 10 // sits 10 pt above the real tab bar (or the home bar when there is none, e.g. iPad's top tab bar)
             let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
                     Color.black.ignoresSafeArea()
-                    if !landscape {
+                    if !landscape && !short {
                         details.padding(.top, safe.top + portraitH)
                     }
                 }
@@ -48,15 +49,16 @@ struct PlayerLayer: View {
                         #endif
                         if player.adActive { adCover(small: !full) }
                         if player.path == .failed && !full { ZStack { Color.black; Image(systemName: "exclamationmark.triangle").foregroundStyle(.white.opacity(0.7)) } }
-                        if full { controls(landscape: landscape, safe: safe) }
+                        if full { controls(landscape: landscape, short: short, safe: safe) }
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
                     .offset(x: vx, y: vy + (full ? max(0, drag) : 0))
                     // Global space: the view moves with the finger (offset), so a local translation would shrink while dragging and never pass the threshold.
-                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { if !landscape { drag = $0.translation.height } }.onEnded { v in
+                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { if !landscape && !short { drag = $0.translation.height } }.onEnded { v in
                         let dy = v.translation.height
-                        if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
+                        if short { if dy < -90 { player.next() } else if dy > 90 { player.previousShort() } }
+                        else if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
                         else if dy < -90, !landscape { rotate(toLandscape: true) } // swipe up = full screen
                         withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
                     }, including: full ? .all : .none)
@@ -132,12 +134,21 @@ struct PlayerLayer: View {
         hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false } } }
     }
 
-    @ViewBuilder private func controls(landscape: Bool, safe: EdgeInsets) -> some View {
+    @ViewBuilder private func controls(landscape: Bool, short: Bool, safe: EdgeInsets) -> some View {
         let safeTop: CGFloat = landscape ? max(safe.top, 12) : 0
         ZStack {
             if player.path == .failed { failureView }
             else if player.path == .embed && showControls {
                 VStack { Spacer(); Text("공식 플레이어로 재생 중 · 광고가 나올 수 있어요").font(Pro.medium.font(12)).padding(.horizontal, 12).padding(.vertical, 6).glassSurface(Capsule()).padding(.bottom, 44) }
+            }
+            if short && player.path != .failed && !player.adActive {
+                VStack(alignment: .leading, spacing: 3) { // always visible: what this Short is
+                    Spacer()
+                    Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(2).foregroundStyle(.white)
+                    Text(player.current?.channelName ?? "").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                }
+                .padding(.horizontal, 16).padding(.bottom, showControls || !player.isPlaying ? 84 : 28)
+                .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
             }
             if player.path != .failed && !player.adActive {
                 if showControls || !player.isPlaying {
@@ -147,7 +158,7 @@ struct PlayerLayer: View {
                             roundButton("chevron.down", label: "작게") { player.expanded = false }
                             if landscape { Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.white) }
                             Spacer()
-                            roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) }
+                            if !short { roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) } }
                             if player.path == .watch { roundButton("pip.enter", label: "화면 속 화면") { player.pip() } }
                             speedMenu
                         }

@@ -10,6 +10,7 @@ struct Video: Codable, Identifiable, Hashable {
     var views: String?      // "조회수 1.2만회" or a plain number from the feed
     var published: String?  // "3일 전" (search only)
     var date: Date?         // exact date (feed only)
+    var short: Bool?        // a YouTube Short: played full screen, swipe up for the next one
 
     static func == (a: Video, b: Video) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
@@ -17,6 +18,7 @@ struct Video: Codable, Identifiable, Hashable {
     // hq720 is sharp but missing on old videos; Thumb falls back to mq.
     var thumbHQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg") }
     var thumbMQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+    var thumbShort: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/oardefault.jpg") } // tall cover; 404 on old non-Shorts
     var shareURL: URL { isVideoID(id) ? URL(string: "https://youtu.be/\(id)") ?? Self.home : Self.home }
     private static let home = URL(string: "https://www.youtube.com")!
 

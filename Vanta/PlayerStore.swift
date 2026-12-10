@@ -109,7 +109,7 @@ final class PlayerStore: ObservableObject {
         index = queue.firstIndex(of: v) ?? 0
         start(queue[index])
         // Opened without a list (link, single result): line up the channel's latest uploads as "다음 영상".
-        if queue.count == 1, let cid = v.channelID {
+        if queue.count == 1, v.short != true, let cid = v.channelID {
             Task { [weak self] in
                 guard let more = try? await ChannelFeed.latest(cid), let self, self.current == v, self.queue.count == 1 else { return }
                 self.queue += more.filter { $0 != v }
@@ -139,6 +139,9 @@ final class PlayerStore: ObservableObject {
         if position > 3 || index == 0 { seek(to: 0); return }
         index -= 1; start(queue[index])
     }
+
+    /// Shorts: swipe down goes to the previous Short itself (previous() would only restart this one).
+    func previousShort() { guard hasPrevious else { seek(to: 0); return }; index -= 1; start(queue[index]) }
 
     func seek(to s: Double) {
         let t = max(0, duration > 0 ? min(s, duration) : s)
