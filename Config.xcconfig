@@ -3,5 +3,5 @@
 SIGNAL_URL =
 // Google OAuth iOS client ID for sign-in (Google Cloud > Credentials > iOS client, bundle id app.vantaplayer.client). Not a secret; empty keeps sign-in off.
 // Format: GOOGLE_CLIENT_ID = 1234567890-abcdefg.apps.googleusercontent.com
-GOOGLE_CLIENT_ID =
+GOOGLE_CLIENT_ID = 229549697353-kvua619fmn2gqiti04de7p80i2t8fl3d.apps.googleusercontent.com
 #include? "Secrets.xcconfig"
