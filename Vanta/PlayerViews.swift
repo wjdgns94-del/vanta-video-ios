@@ -23,6 +23,7 @@ struct PlayerLayer: View {
             let W = o.size.width + safe.leading + safe.trailing, H = o.size.height + safe.top + safe.bottom
             let full = player.expanded
             let short = full && player.current?.short == true // Shorts fill the screen top to bottom, swipe up = next
+            let bgOpacity: Double = short ? max(0, 1 - Double(abs(dragX) / max(W, 1))) : 1 // the page behind shows while a Short slides sideways
             let landscape = (W > H && W < 1000) || (full && padFull) // iPad keeps the portrait-style page at any rotation unless asked for full screen
             let vw: CGFloat = full ? W : 104
             let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
@@ -34,7 +35,7 @@ struct PlayerLayer: View {
             let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
-                    Color.black.opacity(short ? 1 - min(1, abs(dragX) / max(W, 1)) : 1).ignoresSafeArea()
+                    Color.black.opacity(bgOpacity).ignoresSafeArea()
                     if !landscape && !short {
                         details(bottom: safe.bottom).padding(.top, safe.top + portraitH)
                     }
