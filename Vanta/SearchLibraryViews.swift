@@ -3,33 +3,53 @@ import SwiftUI
 struct SearchView: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
     @State private var text = ""
     @State private var results: [SearchItem] = []
+    @State private var suggestions: [String] = []
     @State private var state = 0 // 0 idle, 1 loading, 2 done, 3 failed, 4 parse failed
     @AppStorage("vanta.recentSearches") private var recentRaw = ""
     private var recents: [String] { recentRaw.split(separator: "\n").map(String.init) }
 
     var body: some View {
-        List {
-            switch state {
-            case 1: ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(Color.clear).padding(.top, 40)
-            case 3, 4: VStack(spacing: 12) {
-                EmptyState(symbol: "wifi.exclamationmark", title: state == 4 ? "검색 결과를 읽지 못했어요" : "검색하지 못했어요",
-                           detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
-                Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
-            }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-            case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.").emptyRow() }
-                else { ForEach(results) { row($0) } }
-            default: idle
+        VStack(spacing: 0) {
+            searchField
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    switch state {
+                    case 1: ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+                    case 3, 4: VStack(spacing: 12) {
+                        EmptyState(symbol: "wifi.exclamationmark", title: state == 4 ? "검색 결과를 읽지 못했어요" : "검색하지 못했어요",
+                                   detail: state == 4 ? "유튜브 화면이 바뀐 것 같아요. 잠시 뒤 다시 시도해 보세요." : "연결을 확인하고 다시 시도해 보세요.")
+                        Button("다시 시도") { Task { await run(text) } }.buttonStyle(.bordered)
+                    }
+                    case 2: if results.isEmpty { EmptyState(symbol: "magnifyingglass", title: "결과가 없어요", detail: "다른 말로 검색해 보세요.") }
+                        else { CardGrid { ForEach(results) { row($0) } } }
+                    default: idle
+                    }
+                }
             }
+            .scrollDismissesKeyboard(.immediately)
+            .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
         }
-        .listStyle(.plain)
-        .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
-        .navigationTitle("검색")
+        .background(YT.bg.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "영상, 채널 검색 또는 링크 붙여넣기")
-        .onSubmit(of: .search) { Task { await run(text) } }
-        .onChange(of: text) { _, new in if new.isEmpty { state = 0; results = [] } }
+        .onChange(of: text) { _, new in if new.isEmpty { state = 0; results = []; suggestions = [] } }
+        .task(id: text) { // suggestions while typing, after a short pause
+            let q = text.trimmingCharacters(in: .whitespaces)
+            guard state != 2, !q.isEmpty else { suggestions = []; return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            suggestions = await SearchService.suggestions(q)
+        }
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "vanta.query") != nil { return } // simulator captures: no keyboard over the picture
+            #endif
+            focused = true
+        }
         #if DEBUG
         .task { // simulator screenshots: "vanta-empty" shows the no-results screen without a network call
             guard let q = UserDefaults.standard.string(forKey: "vanta.query"), text.isEmpty else { return }
@@ -39,42 +59,70 @@ struct SearchView: View {
         #endif
     }
 
+    /// YouTube's search row: a back arrow and a rounded field.
+    private var searchField: some View {
+        HStack(spacing: 4) {
+            Button { dismiss() } label: { Image(systemName: "arrow.left").font(.system(size: 20)).foregroundStyle(YT.primary).frame(width: 44, height: 44) }.accessibilityLabel("뒤로")
+            HStack(spacing: 8) {
+                TextField("", text: $text, prompt: Text("영상·채널 검색 또는 링크 붙여넣기").foregroundStyle(YT.secondary))
+                    .font(Pro.medium.font(16)).foregroundStyle(YT.primary).focused($focused).submitLabel(.search)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit { Task { await run(text) } }
+                if !text.isEmpty {
+                    Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(YT.secondary).frame(width: 36, height: 36) }.accessibilityLabel("지우기")
+                }
+            }
+            .padding(.leading, 16).padding(.trailing, 4).frame(height: 40).background(YT.surface, in: Capsule())
+        }
+        .padding(.leading, 4).padding(.trailing, 12).padding(.vertical, 6)
+    }
+
     @ViewBuilder private func row(_ item: SearchItem) -> some View {
         switch item {
         case .video(let v):
             VideoCard(video: v, list: results.compactMap { (r: SearchItem) -> Video? in if case .video(let x) = r { return x } else { return nil } })
-                .listRowSeparator(.hidden).listRowInsets(.init(top: 10, leading: 16, bottom: 10, trailing: 16))
         case .channel(let c):
             HStack(spacing: 14) {
                 NavigationLink(value: c) {
                     HStack(spacing: 14) {
                         ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 52)
-                        Text(c.name).font(Pro.semibold.font(16)).lineLimit(1)
+                        Text(c.name).font(Pro.semibold.font(16)).lineLimit(1).foregroundStyle(YT.primary)
                     }
                 }
                 Spacer(minLength: 0)
                 SubscribeButton(channel: c)
             }
-            .listRowSeparator(.hidden).listRowInsets(.init(top: 8, leading: 16, bottom: 8, trailing: 16))
+            .padding(.horizontal, 12).padding(.vertical, 10)
+        }
+    }
+
+    private func suggestionRow(_ q: String, symbol: String) -> some View {
+        HStack(spacing: 0) {
+            Button { text = q; Task { await run(q) } } label: {
+                HStack(spacing: 16) { Image(systemName: symbol).foregroundStyle(YT.secondary).frame(width: 24); Text(q).font(Pro.medium.font(16)).foregroundStyle(YT.primary).lineLimit(1); Spacer(minLength: 0) }
+                    .padding(.leading, 16).frame(minHeight: 48).contentShape(Rectangle())
+            }
+            Button { text = q; focused = true } label: { Image(systemName: "arrow.up.left").foregroundStyle(YT.secondary).frame(width: 48, height: 48) }.accessibilityLabel("입력창에 넣기")
         }
     }
 
     @ViewBuilder private var idle: some View {
-        if recents.isEmpty {
-            EmptyState(symbol: "magnifyingglass", title: "무엇을 볼까요?", detail: "영상이나 채널 이름을 검색하거나\n유튜브 링크를 붙여넣어 바로 재생하세요.").emptyRow()
-        } else {
-            Section {
-                ForEach(recents, id: \.self) { q in
-                    Button { text = q; Task { await run(q) } } label: { Label(q, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary) }
-                }
-                .onDelete { o in recentRaw = recents.enumerated().filter { !o.contains($0.offset) }.map { $0.element }.joined(separator: "\n") }
-            } header: { Text("최근 검색").font(Pro.semibold.font(14)) }
+        if !text.isEmpty && !suggestions.isEmpty {
+            ForEach(suggestions, id: \.self) { suggestionRow($0, symbol: "magnifyingglass") }
+        } else if text.isEmpty && !recents.isEmpty {
+            ForEach(recents, id: \.self) { q in
+                suggestionRow(q, symbol: "clock.arrow.circlepath")
+                    .contextMenu { Button(role: .destructive) { recentRaw = recents.filter { $0 != q }.joined(separator: "\n") } label: { Label("삭제", systemImage: "trash") } }
+            }
+        } else if text.isEmpty {
+            EmptyState(symbol: "magnifyingglass", title: "무엇을 볼까요?", detail: "영상이나 채널 이름을 검색하거나\n유튜브 링크를 붙여넣어 바로 재생하세요.")
         }
     }
 
     private func run(_ raw: String) async {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        focused = false; suggestions = []
         if let id = videoID(from: q) { // a pasted link plays right away
             player.play(Video(id: id, title: "", channelName: "")); player.expanded = true; return
         }
@@ -87,59 +135,66 @@ struct SearchView: View {
     }
 }
 
+/// YouTube's "나" (You) tab: you at the top, shelves for history and playlists, then the lists.
 struct LibraryView: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @EnvironmentObject var account: AccountStore
     @State private var newName = ""
     @State private var naming = false
+    @State private var search = false
     @State private var openSettings = false // only the simulator-screenshot run sets this from outside
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    NavigationLink { SavedView() } label: { Label("저장한 영상 \(lib.saved.count)", systemImage: "bookmark.fill") }
-                    NavigationLink { HistoryView() } label: { Label("시청 기록", systemImage: "clock.fill") }
-                    NavigationLink { SubsView() } label: { Label("구독 채널 \(lib.subs.count)", systemImage: "person.2.fill") }
-                }
-                Section {
-                    ForEach(lib.playlists) { p in
-                        NavigationLink(value: p.id) {
-                            HStack(spacing: 12) {
-                                if let v = p.videos.first { Thumb(video: v).frame(width: 84).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
-                                else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.14)).frame(width: 84, height: 47.25) }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.name).font(Pro.semibold.font(16)).lineLimit(1)
-                                    Text("영상 \(p.videos.count)개").font(Pro.medium.font(13)).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 16) {
+                        Image(systemName: "person.crop.circle.fill").font(.system(size: 72)).foregroundStyle(YT.secondary).frame(width: 72, height: 72)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(account.signedIn ? (account.name ?? "내 계정") : "Vanta").font(Pro.extrabold.font(22, relativeTo: .title2)).foregroundStyle(YT.primary).lineLimit(1)
+                            Text("구독 \(lib.subs.count)개 · 저장한 영상 \(lib.saved.count)개").font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 8)
+                    shelf("기록", all: AnyView(HistoryView())) {
+                        if lib.history.isEmpty { Text("본 영상이 여기에 쌓여요.").font(Pro.medium.font(14)).foregroundStyle(YT.secondary).padding(.horizontal, 16) }
+                        else { ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 12) { ForEach(lib.history.prefix(10)) { videoTile($0.video, list: lib.history.map(\.video)) } }.padding(.horizontal, 16) } }
+                    }
+                    shelf("재생목록", all: nil) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                Button { newName = ""; naming = true } label: {
+                                    VStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 22)); Text("새 재생목록").font(Pro.medium.font(12)) }
+                                        .foregroundStyle(YT.primary).frame(width: 160, height: 90).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                ForEach(lib.playlists + lib.remote) { p in
+                                    NavigationLink(value: p.id) {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if let v = p.videos.first { Thumb(video: v).frame(width: 160).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
+                                            else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(YT.surface).frame(width: 160, height: 90) }
+                                            Text(p.name).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(2).multilineTextAlignment(.leading).frame(width: 160, alignment: .leading)
+                                            Text("영상 \(p.videos.count)개").font(Pro.medium.font(12)).foregroundStyle(YT.secondary)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
+                            .padding(.horizontal, 16)
                         }
                     }
-                    .onDelete { o in o.map { lib.playlists[$0].id }.forEach { lib.deletePlaylist($0) } }
-                    Button { newName = ""; naming = true } label: { Label("새 재생목록", systemImage: "plus") }
-                } header: { Text("재생목록").font(Pro.semibold.font(14)) }
-                if !lib.remote.isEmpty {
-                    Section {
-                        ForEach(lib.remote) { p in
-                            NavigationLink(value: p.id) {
-                                HStack(spacing: 12) {
-                                    if let v = p.videos.first { Thumb(video: v).frame(width: 84).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
-                                    else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.14)).frame(width: 84, height: 47.25) }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(p.name).font(Pro.semibold.font(16)).lineLimit(1)
-                                        Text("영상 \(p.videos.count)개").font(Pro.medium.font(13)).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    } header: { Text("내 유튜브").font(Pro.semibold.font(14)) }
+                    VStack(spacing: 0) {
+                        link("bookmark", "저장한 영상 \(lib.saved.count)") { SavedView() }
+                        link("clock", "시청 기록") { HistoryView() }
+                        link("person.2", "구독 채널 \(lib.subs.count)") { SubsView() }
+                        link("gearshape", "설정과 점검") { SettingsView() }
+                    }
                 }
-                Section {
-                    NavigationLink { SettingsView() } label: { Label("설정과 점검", systemImage: "gearshape") }
-                }
+                .padding(.bottom, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 0, for: .scrollContent)
-            .navigationTitle("보관함")
+            .topBar(search: $search)
             .navigationDestination(for: UUID.self) { PlaylistView(id: $0) }
             .navigationDestination(isPresented: $openSettings) { SettingsView() }
             #if DEBUG
@@ -152,6 +207,38 @@ struct LibraryView: View {
             }
         }
     }
+
+    private func shelf<C: View>(_ title: String, all: AnyView?, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(Pro.semibold.font(18)).foregroundStyle(YT.primary).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let all { NavigationLink { all } label: { Text("모두 보기").font(Pro.medium.font(13)).foregroundStyle(YT.primary).padding(.horizontal, 12).frame(minHeight: 32).background(YT.surface, in: Capsule()) } }
+            }
+            .padding(.horizontal, 16)
+            content()
+        }
+    }
+    private func videoTile(_ v: Video, list: [Video]) -> some View {
+        Button { player.play(v, in: list); player.expanded = true } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Thumb(video: v).frame(width: 160).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(v.title).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(2).multilineTextAlignment(.leading).frame(width: 160, alignment: .leading)
+                Text(v.channelName).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).lineLimit(1).frame(width: 160, alignment: .leading)
+            }
+        }
+        .buttonStyle(PressStyle(scale: 0.97))
+    }
+    private func link<D: View>(_ symbol: String, _ title: String, @ViewBuilder _ dest: @escaping () -> D) -> some View {
+        NavigationLink { dest() } label: {
+            HStack(spacing: 20) {
+                Image(systemName: symbol).font(.system(size: 20)).frame(width: 28)
+                Text(title).font(Pro.medium.font(16))
+                Spacer()
+            }
+            .foregroundStyle(YT.primary).padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
+        }
+    }
 }
 
 struct SavedView: View {
@@ -162,7 +249,7 @@ struct SavedView: View {
             ForEach(lib.saved) { VideoRow(video: $0, list: lib.saved).listRowSeparator(.hidden) }
                 .onDelete { o in o.map { lib.saved[$0] }.forEach { lib.toggleSaved($0) } }
         }
-        .listStyle(.plain).navigationTitle("저장한 영상").contentMargins(.bottom, 76, for: .scrollContent)
+        .listStyle(.plain).navigationTitle("저장한 영상").contentMargins(.bottom, 76, for: .scrollContent).scrollContentBackground(.hidden).background(YT.bg)
     }
 }
 
@@ -173,7 +260,7 @@ struct HistoryView: View {
             if lib.history.isEmpty { EmptyState(symbol: "clock", title: "시청 기록이 없어요", detail: "본 영상이 여기에 쌓여요.").emptyRow() }
             ForEach(lib.history) { e in VideoRow(video: e.video, list: lib.history.map(\.video)).listRowSeparator(.hidden) }
         }
-        .listStyle(.plain).navigationTitle("시청 기록").contentMargins(.bottom, 76, for: .scrollContent)
+        .listStyle(.plain).navigationTitle("시청 기록").contentMargins(.bottom, 76, for: .scrollContent).scrollContentBackground(.hidden).background(YT.bg)
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("모두 지우기", role: .destructive) { lib.clearHistory() }.disabled(lib.history.isEmpty) } }
     }
 }
@@ -191,7 +278,7 @@ struct SubsView: View {
             .onDelete { o in o.map { lib.subs[$0] }.forEach { lib.toggleSub($0) } }
             Section { ImportSubsButton(title: "구독 목록 가져오기") }
         }
-        .navigationTitle("구독 채널").contentMargins(.bottom, 76, for: .scrollContent)
+        .navigationTitle("구독 채널").contentMargins(.bottom, 76, for: .scrollContent).scrollContentBackground(.hidden).background(YT.bg)
     }
 }
 
@@ -219,7 +306,7 @@ struct PlaylistView: View {
                     .onDelete { lib.removeVideos(at: $0, from: id) }
                     .onMove { lib.moveVideos(from: $0, to: $1, in: id) }
             }
-            .listStyle(.plain).navigationTitle(p.name).contentMargins(.bottom, 76, for: .scrollContent)
+            .listStyle(.plain).navigationTitle(p.name).contentMargins(.bottom, 76, for: .scrollContent).scrollContentBackground(.hidden).background(YT.bg)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     if editable {
@@ -282,6 +369,9 @@ struct SettingsView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink { QualityDefaultsView() } label: { Label("동영상 화질 기본 설정", systemImage: "slider.horizontal.3") }
+            }
+            Section {
                 ImportSubsButton(title: "구독 목록 가져오기")
             } footer: { Text("Google 테이크아웃(takeout.google.com)에서 YouTube의 '구독정보'만 골라 내려받은 subscriptions.csv 파일을 선택하세요. 로그인 없이 구독 채널을 옮겨요.") }
             AccountSection()
@@ -292,7 +382,7 @@ struct SettingsView: View {
             }
             Section { LabeledContent("버전", value: versionText) }
         }
-        .navigationTitle("설정과 점검").contentMargins(.bottom, 76, for: .scrollContent)
+        .navigationTitle("설정과 점검").contentMargins(.bottom, 76, for: .scrollContent).scrollContentBackground(.hidden).background(YT.bg)
     }
 }
 

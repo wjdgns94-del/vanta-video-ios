@@ -1,22 +1,107 @@
 import SwiftUI
+import AVKit
 import UniformTypeIdentifiers
 
-/// YouTube's top bar on every main tab: the app name on the left, search on the right (search opens as the next page, with a back arrow).
+/// The AirPlay button (YouTube's cast icon): iOS' own route picker.
+struct CastButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .white; v.activeTintColor = .white; v.prioritizesVideoDevices = true
+        v.isAccessibilityElement = true; v.accessibilityLabel = "화면 전송"
+        return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
+}
+
+/// YouTube's top row on the main tabs: the app name on the left; cast, notifications, search and the profile picture on the right (search opens as the next page, with a back arrow).
 struct TopBar: ViewModifier {
     @Binding var search: Bool
+    @AppStorage("vanta.tab") private var tab = 0
+    @State private var notifications = false
     func body(content: Content) -> some View {
-        content
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Text("Vanta").font(Pro.extrabold.font(21, relativeTo: .title3)).accessibilityAddTraits(.isHeader) }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { search = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("검색")
-                }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("Vanta").font(Pro.extrabold.font(22, relativeTo: .title3)).foregroundStyle(YT.primary).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                CastButton().frame(width: 44, height: 44)
+                barButton("bell", "알림") { notifications = true }
+                barButton("magnifyingglass", "검색") { search = true }
+                Button { tab = 2 } label: { Image(systemName: "person.crop.circle.fill").font(.system(size: 26)).foregroundStyle(YT.secondary).frame(width: 44, height: 44) }
+                    .accessibilityLabel("나")
             }
-            .navigationDestination(isPresented: $search) { SearchView() }
+            .padding(.leading, 16).padding(.trailing, 4).frame(height: 52)
+            content
+        }
+        .background(YT.bg.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $search) { SearchView() }
+        .navigationDestination(isPresented: $notifications) { NotificationsView() }
+    }
+    private func barButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(YT.primary).frame(width: 44, height: 44) }.accessibilityLabel(label)
     }
 }
 extension View { func topBar(search: Binding<Bool>) -> some View { modifier(TopBar(search: search)) } }
+
+/// YouTube's bell: the newest uploads of the channels you follow.
+struct NotificationsView: View {
+    @EnvironmentObject var lib: LibraryStore
+    var body: some View {
+        List {
+            if lib.feed.isEmpty { EmptyState(symbol: "bell", title: "새 알림이 없어요", detail: "구독한 채널이 새 영상을 올리면 여기에 보여요.").emptyRow() }
+            ForEach(lib.feed.prefix(30)) { VideoRow(video: $0, list: Array(lib.feed.prefix(30))).listRowSeparator(.hidden).listRowBackground(YT.bg) }
+        }
+        .listStyle(.plain).background(YT.bg).navigationTitle("알림").navigationBarTitleDisplayMode(.inline).contentMargins(.bottom, 76, for: .scrollContent)
+    }
+}
+
+/// The "+" tab: a sheet like YouTube's Create sheet, with what this app can do (play a copied link, start a playlist).
+struct CreateSheet: View {
+    @EnvironmentObject var player: PlayerStore
+    @EnvironmentObject var lib: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var naming = false
+    @State private var newName = ""
+    @State private var message: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("만들기").font(Pro.semibold.font(18)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17)).frame(width: 44, height: 44) }.accessibilityLabel("닫기")
+            }
+            .padding(.leading, 20).padding(.trailing, 8).padding(.top, 8)
+            row("link", "링크로 영상 재생") {
+                if let id = UIPasteboard.general.string.flatMap({ videoID(from: $0) }) { dismiss(); player.play(Video(id: id, title: "", channelName: "")); player.expanded = true }
+                else { message = "복사한 유튜브 링크가 없어요." }
+            }
+            row("text.badge.plus", "새 재생목록") { newName = ""; naming = true }
+            if let message { Text(message).font(Pro.medium.font(13)).foregroundStyle(YT.secondary).padding(.horizontal, 20).padding(.top, 4) }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(YT.primary)
+        .background(YT.sheet.ignoresSafeArea())
+        .presentationDetents([.height(260)]).presentationDragIndicator(.visible)
+        .preferredColorScheme(.dark)
+        .alert("새 재생목록", isPresented: $naming) {
+            TextField("이름", text: $newName)
+            Button("만들기") { lib.createPlaylist(name: newName); dismiss() }
+            Button("취소", role: .cancel) {}
+        }
+    }
+    private func row(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(systemName: symbol).font(.system(size: 18)).frame(width: 48, height: 48).background(YT.surface, in: Circle())
+                Text(title).font(Pro.medium.font(16))
+                Spacer()
+            }
+            .padding(.horizontal, 20).frame(minHeight: 64).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 struct HomeView: View {
     @EnvironmentObject var player: PlayerStore
@@ -24,17 +109,25 @@ struct HomeView: View {
     @AppStorage("vanta.tab") private var tab = 0
     @State private var openChannel: Channel? // only the simulator-screenshot run sets this from outside
     @State private var search = false
+    @State private var topic = 0                       // 0 = 전체 (the recommendations); the others search that word
+    @State private var topicVideos: [Int: [Video]] = [:]
+    @State private var topicLoading = false
+    private static let topics = ["전체", "음악", "게임", "라이브", "뉴스", "요리", "스포츠", "영화", "애니메이션"]
+
+    private var isWelcome: Bool { lib.subs.isEmpty && lib.history.isEmpty && lib.saved.isEmpty && lib.remote.isEmpty }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if lib.subs.isEmpty && lib.history.isEmpty && lib.saved.isEmpty && lib.remote.isEmpty { welcome } else { content }
+                if isWelcome { welcome }
+                else {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section { content } header: { chips }
+                    }
                 }
-                .padding(.horizontal, 16).padding(.top, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
-            .refreshable { await lib.refreshFeed(); await lib.refreshRecommended() }
+            .refreshable { topicVideos[topic] = nil; await lib.refreshFeed(); await lib.refreshRecommended(); if topic > 0 { await loadTopic() } }
             .topBar(search: $search)
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
@@ -46,22 +139,45 @@ struct HomeView: View {
                 if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
                 if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
             }
+            .task(id: topic) { if topic > 0, topicVideos[topic] == nil { await loadTopic() } }
         }
     }
 
-    @ViewBuilder private var content: some View {
-        if !lib.resumeShelf.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(text: "이어보기")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) { ForEach(lib.resumeShelf) { ResumeCard(entry: $0) } }
+    private func loadTopic() async {
+        let t = topic
+        topicLoading = true; defer { topicLoading = false }
+        let items = (try? await SearchService.search(Self.topics[t])) ?? []
+        let videos = items.compactMap { (i: SearchItem) -> Video? in if case .video(let v) = i { return v } else { return nil } }.filter { !lib.disliked.contains($0.id) }
+        topicVideos[t] = videos
+    }
+
+    /// YouTube's chip row under the top bar: a compass, then the topics (it stays while the list scrolls).
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button { search = true } label: { Image(systemName: "safari").font(.system(size: 18)).foregroundStyle(YT.primary).frame(width: 40, height: 32).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous)) }
+                    .accessibilityLabel("탐색")
+                Rectangle().fill(YT.surface).frame(width: 1, height: 24)
+                ForEach(Self.topics.indices, id: \.self) { i in
+                    Button { topic = i } label: {
+                        Text(Self.topics[i]).font(Pro.medium.font(14)).padding(.horizontal, 12).frame(minHeight: 32)
+                            .foregroundStyle(topic == i ? Color.black : YT.primary)
+                            .background(topic == i ? Color.white : YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .accessibilityAddTraits(topic == i ? .isSelected : [])
                 }
-                .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
             }
+            .padding(.horizontal, 12)
         }
-        if !lib.recommended.isEmpty { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.recommended) { VideoCard(video: $0, list: lib.recommended) } } }
-        else if lib.recommending { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
-        else { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
+        .padding(.vertical, 8).background(YT.bg)
+    }
+
+    @ViewBuilder private var content: some View {
+        let list = topic == 0 ? lib.recommended : (topicVideos[topic] ?? [])
+        if !list.isEmpty { CardGrid { ForEach(list) { VideoCard(video: $0, list: list) } }.padding(.top, 4) }
+        else if topic == 0 ? lib.recommending : topicLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+        else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
+        else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
     }
 
     // First launch: nothing to show yet, so say what to do in one glance.
@@ -79,15 +195,16 @@ struct HomeView: View {
                 ImportSubsButton(title: "구독 목록 가져오기").buttonStyle(.bordered).controlSize(.large)
             }
         }
-        .padding(.top, 70).padding(.horizontal, 12).frame(maxWidth: 420).frame(maxWidth: .infinity)
+        .padding(.top, 70).padding(.horizontal, 28).frame(maxWidth: 420).frame(maxWidth: .infinity)
     }
 }
 
-/// YouTube's Shorts tab: the Shorts picked from this app's watch history; a tap opens the full-screen vertical player.
+/// YouTube's Shorts tab opens the vertical player at once; this page is what stays behind it (and what shows when there is nothing to play yet).
 struct ShortsTab: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @State private var search = false
+    @State private var opened = false // opened by itself once per visit to the tab
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -96,17 +213,27 @@ struct ShortsTab: View {
                     else if lib.shortsLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
                     else { EmptyState(symbol: "play.square.stack", title: "아직 쇼츠 추천이 없어요", detail: "영상을 한 편 보거나 채널을 구독하면 그 기록으로 골라 드려요.") }
                 }
-                .padding(.horizontal, 16).padding(.top, 8)
+                .padding(.horizontal, 12).padding(.top, 8)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
             .refreshable { await lib.refreshShorts() }
             .topBar(search: $search)
             .task { if lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } }
+            .onAppear { opened = false; openFirst() }
+            .onChange(of: lib.shorts) { _, _ in openFirst() }
         }
+    }
+    private func openFirst() {
+        #if DEBUG
+        if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { return } // simulator captures take their own pictures of this tab
+        #endif
+        guard !opened, let first = lib.shorts.first, !(player.expanded && player.current?.short == true) else { return }
+        opened = true
+        player.play(first, in: lib.shorts); player.expanded = true
     }
 }
 
-/// YouTube's Subscriptions tab: channel pictures on top, then the newest videos from those channels.
+/// YouTube's Subscriptions tab: channel pictures on top ("모두" opens the whole list), then the newest videos from those channels.
 struct SubscriptionsTab: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
@@ -114,32 +241,35 @@ struct SubscriptionsTab: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if !lib.subs.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 16) { // lazy: only the channels on screen fetch their picture
-                                ForEach(lib.subs) { c in
-                                    NavigationLink(value: c) {
-                                        VStack(spacing: 6) {
-                                            ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 58)
-                                            Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).lineLimit(1).frame(width: 66).foregroundStyle(.secondary)
+                        HStack(alignment: .top, spacing: 0) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 14) { // lazy: only the channels on screen fetch their picture
+                                    ForEach(lib.subs) { c in
+                                        NavigationLink(value: c) {
+                                            VStack(spacing: 6) {
+                                                ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 56)
+                                                Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).lineLimit(1).frame(width: 64).foregroundStyle(YT.primary)
+                                            }
                                         }
+                                        .buttonStyle(PressStyle())
                                     }
-                                    .buttonStyle(PressStyle())
                                 }
+                                .padding(.horizontal, 12)
                             }
+                            NavigationLink { SubsView() } label: { Text("모두").font(Pro.semibold.font(14)).foregroundStyle(Brand.accent).frame(minWidth: 44, minHeight: 44).padding(.trailing, 8) }
                         }
-                        .padding(.horizontal, -16).contentMargins(.horizontal, 16, for: .scrollContent)
                     }
                     if lib.feed.isEmpty {
                         if lib.refreshing { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
                         else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
                     } else {
-                        if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary) }
-                        LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(lib.feed) { VideoCard(video: $0, list: lib.feed) } }
+                        if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary).padding(.horizontal, 16) }
+                        CardGrid { ForEach(lib.feed) { VideoCard(video: $0, list: lib.feed) } }
                     }
                 }
-                .padding(.horizontal, 16).padding(.top, 8)
+                .padding(.top, 4)
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
             .refreshable { await lib.refreshFeed() }
@@ -175,79 +305,108 @@ struct ShortCard: View {
     }
 }
 
-struct ResumeCard: View {
-    @EnvironmentObject var player: PlayerStore
-    let entry: HistoryEntry
-    var body: some View {
-        Button { player.play(entry.video, in: [entry.video]); player.expanded = true } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Thumb(video: entry.video, hq: true)
-                    .overlay(alignment: .bottom) { WatchedBar(progress: entry.progress) }
-                    .overlay {
-                        Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(.white).frame(width: 44, height: 44)
-                            .glassSurface(Circle())
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                Text(entry.video.title).font(Pro.semibold.font(14, relativeTo: .subheadline)).lineLimit(1).foregroundStyle(.primary)
-                Text("\(timeString(entry.position)) / \(timeString(entry.duration))").font(Pro.medium.font(12).monospacedDigit()).foregroundStyle(.secondary)
-            }
-            .frame(width: 250)
-        }
-        .buttonStyle(PressStyle(scale: 0.97))
-        .accessibilityLabel("이어보기, \(entry.video.title)")
-    }
-}
-
 struct ChannelView: View {
     @EnvironmentObject var lib: LibraryStore
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @ObservedObject private var cache = ChannelInfoCache.shared
     let channel: Channel
     @State private var videos: [Video] = []
     @State private var shorts: [Video] = []
     @State private var state = 0 // 0 loading, 1 done, 2 failed
-    @State private var tab = 0   // 0 videos, 1 Shorts (loaded when first opened)
+    @State private var tab = 0   // 0 home, 1 videos, 2 Shorts (loaded when first needed)
     @State private var shortsState = 0
-    private var name: String { channel.name.isEmpty ? (cache.info[channel.id]?.name ?? "") : channel.name }
+    private static let tabs = ["홈", "동영상", "Shorts"]
+    private var info: ChannelInfoCache.Info? { cache.info[channel.id] }
+    private var name: String { channel.name.isEmpty ? (info?.name ?? "") : channel.name }
+    private var metaLine: String { [info?.handle, info?.subs, info?.videos].compactMap { $0 }.joined(separator: " · ") }
+
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 14) {
-                    ChannelAvatar(name: name, id: channel.id, url: channel.avatar, size: 72)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(Pro.extrabold.font(22, relativeTo: .title2)).lineLimit(2)
-                        if let n = cache.info[channel.id]?.subs { Text(n).font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 0)
-                    SubscribeButton(channel: channel)
-                }
-                Picker("보기", selection: $tab) { Text("영상").tag(0); Text("쇼츠").tag(1) }.pickerStyle(.segmented).frame(maxWidth: 320)
-                if tab == 0 { videosTab } else { shortsTab }
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                header
+                Section { tabContent } header: { tabBar }
             }
-            .padding(16)
         }
         .contentMargins(.bottom, 76, for: .scrollContent)
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .background(YT.bg)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .task { cache.load(channel.id, full: true); await load() }
-        .task(id: tab) { if tab == 1, shortsState != 1 { await loadShorts() } }
+        .task(id: tab) { if tab != 1, shortsState != 1 { await loadShorts() } }
     }
 
-    @ViewBuilder private var videosTab: some View {
-        switch state {
-        case 0: ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-        case 2: VStack(spacing: 12) {
-            EmptyState(symbol: "wifi.exclamationmark", title: "영상을 불러오지 못했어요", detail: "잠시 뒤에 다시 시도해 보세요.")
-            Button("다시 시도") { Task { await load() } }.buttonStyle(.bordered)
+    /// YouTube's channel header: banner, picture and name, "@handle · subscribers · videos", the about line, a wide subscribe button.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let b = info?.banner {
+                AsyncImage(url: b) { p in if case .success(let i) = p { i.resizable().scaledToFill() } else { Rectangle().fill(YT.surface) } }
+                    .frame(maxWidth: .infinity).aspectRatio(sizeClass == .regular ? 6 : 3.4, contentMode: .fit).clipped()
+            }
+            HStack(alignment: .top, spacing: 16) {
+                ChannelAvatar(name: name, id: channel.id, url: channel.avatar, size: 72)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(name).font(Pro.extrabold.font(22, relativeTo: .title2)).lineLimit(2).foregroundStyle(YT.primary)
+                    if !metaLine.isEmpty { Text(metaLine).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary) }
+                    if let a = info?.about, !a.isEmpty { Text(a + " ›").font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            SubscribeButton(channel: channel, wide: true).padding(.horizontal, 16).padding(.bottom, 4)
         }
-        default:
-            if videos.isEmpty { EmptyState(symbol: "film", title: "영상이 없어요", detail: "이 채널은 최근 올린 영상이 없어요.") }
-            else { LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(videos) { VideoCard(video: $0, list: videos) } } }
+    }
+
+    /// YouTube's underlined tabs.
+    private var tabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(Self.tabs.indices, id: \.self) { i in
+                    Button { tab = i } label: {
+                        Text(Self.tabs[i]).font(Pro.semibold.font(14)).foregroundStyle(tab == i ? YT.primary : YT.secondary)
+                            .padding(.horizontal, 16).frame(minHeight: 48)
+                            .overlay(alignment: .bottom) { Rectangle().fill(tab == i ? Color.white : Color.clear).frame(height: 2) }
+                    }
+                    .accessibilityAddTraits(tab == i ? .isSelected : [])
+                }
+            }
         }
+        .background(YT.bg).overlay(alignment: .bottom) { Rectangle().fill(YT.surface).frame(height: 0.5) }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        if tab == 2 { shortsTab }
+        else {
+            switch state {
+            case 0: ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+            case 2: VStack(spacing: 12) {
+                EmptyState(symbol: "wifi.exclamationmark", title: "영상을 불러오지 못했어요", detail: "잠시 뒤에 다시 시도해 보세요.")
+                Button("다시 시도") { Task { await load() } }.buttonStyle(.bordered)
+            }
+            default:
+                if videos.isEmpty { EmptyState(symbol: "film", title: "영상이 없어요", detail: "이 채널은 최근 올린 영상이 없어요.") }
+                else if tab == 0 { // 홈: the newest videos, then a Shorts shelf, then the rest
+                    CardGrid { ForEach(videos.prefix(3)) { VideoCard(video: $0, list: videos) } }.padding(.top, 8)
+                    if !shorts.isEmpty { shortsShelf }
+                    if videos.count > 3 { CardGrid { ForEach(videos.dropFirst(3)) { VideoCard(video: $0, list: videos) } } }
+                }
+                else { CardGrid { ForEach(videos) { VideoCard(video: $0, list: videos) } }.padding(.top, 8) }
+            }
+        }
+    }
+
+    private var shortsShelf: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Shorts").font(Pro.semibold.font(18)).padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) { ForEach(shorts.prefix(12)) { ShortCard(video: $0, list: shorts).frame(width: 130) } }.padding(.horizontal, 16)
+            }
+        }
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder private var shortsTab: some View {
         if shortsState == 0 { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
         else if shorts.isEmpty { EmptyState(symbol: "play.square.stack", title: "쇼츠가 없어요", detail: shortsState == 2 ? "불러오지 못했어요. 잠시 뒤에 다시 시도해 보세요." : "이 채널은 쇼츠가 없어요.") }
-        else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(shorts) { ShortCard(video: $0, list: shorts) } } }
+        else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8, alignment: .top)], spacing: 8) { ForEach(shorts) { ShortCard(video: $0, list: shorts) } }.padding(8) }
     }
 
     private func load() async {

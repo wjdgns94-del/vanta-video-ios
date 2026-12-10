@@ -65,9 +65,18 @@ enum Pro: String {
     func font(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font { .custom(rawValue, size: size, relativeTo: style) }
 }
 
+/// YouTube's dark theme (the official app's own greys), so every screen sits on the same background.
+enum YT {
+    static let bg = Color(red: 15 / 255, green: 15 / 255, blue: 15 / 255)        // #0F0F0F page and tab bar
+    static let surface = Color(red: 39 / 255, green: 39 / 255, blue: 39 / 255)   // #272727 chips, pills, cards
+    static let sheet = Color(red: 33 / 255, green: 33 / 255, blue: 33 / 255)     // #212121 bottom sheets, mini player
+    static let primary = Color(red: 241 / 255, green: 241 / 255, blue: 241 / 255) // #F1F1F1
+    static let secondary = Color(red: 170 / 255, green: 170 / 255, blue: 170 / 255) // #AAAAAA
+}
+
 enum Brand {
-    // The one signature color: progress, the active tab, the subscribe state. Everything else is black, white and system grays.
-    static let accent = Color(red: 0.55, green: 0.62, blue: 1.0)
+    // YouTube's link blue on dark (#3EA6FF): selected state marks and links. Everything else is YouTube's black, white and greys.
+    static let accent = Color(red: 62 / 255, green: 166 / 255, blue: 1.0)
     static let red = Color(red: 1, green: 0, blue: 0) // YouTube's red: only the progress bars (watched, scrubber)
 }
 

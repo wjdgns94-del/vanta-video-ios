@@ -20,12 +20,14 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var lastRefresh: Date?
     @Published private(set) var remote: [Playlist] = []   // mirrors of the signed-in Google account's playlists (read-only)
     @Published private(set) var liked: Set<String> = []   // video ids the account has liked
+    @Published private(set) var disliked: Set<String> = []  // "관심 없음" / dislike: kept on this device, hidden from the lists below
     lazy var account = AccountStore(library: self)
 
     init() {
         subs = Self.read("vanta.subs"); saved = Self.read("vanta.saved"); playlists = Self.read("vanta.playlists")
         history = Self.read("vanta.history"); feed = Self.read("vanta.feed"); recommended = Self.read("vanta.recommended"); shorts = Self.read("vanta.shorts"); remote = Self.read("vanta.remote")
         liked = Set(UserDefaults.standard.stringArray(forKey: "vanta.liked") ?? [])
+        disliked = Set(UserDefaults.standard.stringArray(forKey: "vanta.disliked") ?? [])
         lastRefresh = UserDefaults.standard.object(forKey: "vanta.feedAt") as? Date
         #if DEBUG
         if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { Task { await seedDemo() } }
@@ -65,9 +67,20 @@ final class LibraryStore: ObservableObject {
     func isLiked(_ v: Video) -> Bool { liked.contains(v.id) }
     func toggleLiked(_ v: Video) {
         let on = !liked.contains(v.id)
-        if on { liked.insert(v.id) } else { liked.remove(v.id) }
+        if on { liked.insert(v.id); disliked.remove(v.id); UserDefaults.standard.set(Array(disliked), forKey: "vanta.disliked") } else { liked.remove(v.id) }
         UserDefaults.standard.set(Array(liked), forKey: "vanta.liked")
         Task { await account.setLiked(v, on) }
+    }
+    func isDisliked(_ v: Video) -> Bool { disliked.contains(v.id) }
+    func toggleDisliked(_ v: Video) {
+        if disliked.contains(v.id) { disliked.remove(v.id) }
+        else {
+            disliked.insert(v.id)
+            if liked.contains(v.id) { toggleLiked(v) }
+            recommended.removeAll { $0.id == v.id }; feed.removeAll { $0.id == v.id }; shorts.removeAll { $0.id == v.id }
+            Self.write(recommended, "vanta.recommended"); Self.write(feed, "vanta.feed"); Self.write(shorts, "vanta.shorts")
+        }
+        UserDefaults.standard.set(Array(disliked), forKey: "vanta.disliked")
     }
     /// Adds channels from a Takeout subscriptions.csv; returns how many were new.
     @discardableResult
@@ -85,7 +98,7 @@ final class LibraryStore: ObservableObject {
         refreshing = false
         feedFailed = r.failed
         if r.videos.isEmpty && r.failed == subs.count { Signals.send("feed_fail", detail: ["channels": "\(subs.count)"]); return } // keep the cached feed
-        feed = Array(r.videos.prefix(120)); lastRefresh = Date()
+        feed = Array(r.videos.filter { !disliked.contains($0.id) }.prefix(120)); lastRefresh = Date()
         Self.write(feed, "vanta.feed"); UserDefaults.standard.set(lastRefresh, forKey: "vanta.feedAt")
     }
 
@@ -106,7 +119,7 @@ final class LibraryStore: ObservableObject {
             for await (i, v) in g { out[i] = v }
             return out
         }
-        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(seeds))
+        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(seeds).union(disliked))
         if mixed.isEmpty { Signals.send("related_parse_fail", detail: ["seeds": "\(seeds.count)"]); return } // keep the cached list
         recommended = mixed; lastRecommend = Date()
         Self.write(recommended, "vanta.recommended")
@@ -133,7 +146,7 @@ final class LibraryStore: ObservableObject {
             for await (i, v) in g { out[i] = v }
             return out
         }
-        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)))
+        let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(disliked))
         if mixed.isEmpty { Signals.send("shorts_parse_fail", detail: ["channels": "\(channels.count)", "searches": "\(words.count)"]); return } // keep the cached list
         shorts = mixed; lastShorts = Date()
         Self.write(shorts, "vanta.shorts")

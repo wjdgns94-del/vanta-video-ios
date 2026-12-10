@@ -4,7 +4,7 @@
 // shortcut: relies on YouTube's player markup (.ad-showing, skip-button classes). When YouTube changes it, the app sends an
 // ad_leak / ad_seen signal (see Signals.swift); update the selectors here and bump REV.
 (function () {
-  var REV = 2;
+  var REV = 3;
   if (window.__vanta || location.protocol === 'about:') return;
   window.__vanta = 1;
   function post(o) { try { window.webkit.messageHandlers.yt.postMessage(o); } catch (e) {} }
@@ -83,6 +83,8 @@
   // Commands from the app arrive as window messages (see PlayerEngine.swift).
   window.addEventListener('message', function (e) {
     var d = e.data;
+    // the page-world script (PlayerEngine.swift) reports the qualities the player offers; only plain strings are forwarded
+    if (e.source === window && d && d.__vantaQ === 1 && Array.isArray(d.levels)) { post({ e: 'q', levels: d.levels.slice(0, 14).map(String), cur: String(d.cur || '') }); return; }
     if (e.source !== window || !d || typeof d.__vantaCmd !== 'string') return;
     var a = d.a, n = typeof a === 'number' && isFinite(a);
     switch (d.__vantaCmd) {

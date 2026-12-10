@@ -18,6 +18,13 @@ private func fetch(_ url: URL, desktop: Bool = true) async throws -> Data {
 }
 
 enum SearchService {
+    /// The search box's suggestions while typing (YouTube's own suggest endpoint, no key). Empty on any failure: the box just shows no suggestions.
+    static func suggestions(_ term: String) async -> [String] {
+        var c = URLComponents(string: "https://suggestqueries.google.com/complete/search")!
+        c.queryItems = [.init(name: "client", value: "firefox"), .init(name: "ds", value: "yt"), .init(name: "hl", value: "ko"), .init(name: "q", value: term)]
+        guard let url = c.url, let data = try? await fetch(url), let json = try? JSONSerialization.jsonObject(with: data) as? [Any], json.count > 1, let list = json[1] as? [String] else { return [] }
+        return Array(list.prefix(8))
+    }
     /// shortcut: reads the JSON YouTube embeds in its results page; if that markup changes, search throws parseFailed and the app sends a search_parse_fail signal.
     /// First page only (no continuation tokens: those need the youtubei endpoints).
     static func search(_ term: String) async throws -> [SearchItem] {
@@ -151,7 +158,7 @@ enum ShortsService {
 /// A channel's public page: its picture, name and subscriber count (the page is about 3 MB, so callers cache the result).
 /// shortcut: reads the og: meta tags and the "구독자 …명" text; if that markup changes the fields come back nil and the screen keeps its letter picture.
 enum ChannelPage {
-    struct Info { var name: String?, avatar: URL?, subs: String? }
+    struct Info { var name: String?, avatar: URL?, subs: String?, banner: URL?, handle: String?, videos: String?, about: String? }
     static func info(_ id: String) async throws -> Info {
         guard id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return Info() }
         guard let html = String(data: try await fetch(URL(string: "https://www.youtube.com/channel/\(id)")!), encoding: .utf8) else { throw ServiceError.parseFailed }
@@ -165,7 +172,10 @@ enum ChannelPage {
         }
         func plain(_ s: String) -> String { s.replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'") }
         let pic = first(#"<meta property="og:image" content="([^"]+)""#).map { plain($0).replacingOccurrences(of: "=s900-", with: "=s176-") }
-        return Info(name: first(#"<meta property="og:title" content="([^"]+)""#).map(plain), avatar: pic.flatMap(URL.init(string:)), subs: first(#"(구독자 [0-9][0-9.,]*[천만억]?명)"#))
+        let banner = first(#""banner":\{"imageBannerViewModel":\{"image":\{"sources":\[\{"url":"([^"]+)""#)
+        return Info(name: first(#"<meta property="og:title" content="([^"]+)""#).map(plain), avatar: pic.flatMap(URL.init(string:)), subs: first(#"(구독자 [0-9][0-9.,]*[천만억]?명)"#),
+                    banner: banner.flatMap(URL.init(string:)), handle: first(#""canonicalBaseUrl":"/(@[A-Za-z0-9_.\-]+)""#),
+                    videos: first(#""content":"(동영상 [0-9][0-9.,]*[천만억]?개)""#), about: first(#"<meta property="og:description" content="([^"]*)""#).map(plain))
     }
 }
 

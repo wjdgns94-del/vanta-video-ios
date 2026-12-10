@@ -6,7 +6,7 @@ import WebKit
 /// shortcut: depends on YouTube's page markup (see player.js); breakage is reported through Signals (ad_leak, script_not_injected, play_fail).
 @MainActor
 final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
-    static let scriptRev = 2 // keep equal to REV in player.js (tests/verify.mjs checks)
+    static let scriptRev = 3 // keep equal to REV in player.js (tests/verify.mjs checks)
     let webView: WKWebView
     var onState: ((Int) -> Void)?
     var onTick: ((Double, Double, Bool) -> Void)?
@@ -15,6 +15,8 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     var onMeta: ((String, String, String) -> Void)? // channel id, author, title
     var onSignal: ((String, [String: String]) -> Void)?
     var onDiag: (([String: String]) -> Void)?
+    var onQuality: (([String], String) -> Void)? // the picture qualities this video offers (best first) and the one playing now
+    var onSize: ((Int) -> Void)?                 // height in pixels of the picture the video is showing
 
     private let ucc = WKUserContentController()
     private var rulesReady = false
@@ -25,8 +27,28 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     private static let allowedHosts = ["youtube.com", "google.com", "gstatic.com", "googlevideo.com", "ytimg.com"]
     /// player.js and the "yt" message channel live in their own content world: scripts on YouTube's page (and ad frames) cannot see or call them.
     private static let world = WKContentWorld.world(name: "vanta")
-    /// The only thing that has to run in the page's own world: keep the page from pausing itself when the app is in the background.
-    private static let pageScript = "try{Object.defineProperty(document,'hidden',{get:function(){return false}});Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'}})}catch(e){}document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation()},true);"
+    /// Runs in the page's own world: keeps the page from pausing itself when the app is in the background, and is the only place that can reach the page's own player object.
+    /// The page's own player object (movie_player) is only reachable from the page world, so quality is read and set here. It talks to player.js by window messages.
+    /// shortcut: relies on movie_player's getAvailableQualityLevels / setPlaybackQualityRange; if the page drops them the quality list stays empty and only 자동 is offered.
+    private static let pageScript = #"""
+    try{Object.defineProperty(document,'hidden',{get:function(){return false}});Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'}})}catch(e){}
+    document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation()},true);
+    (function(){
+      var OK=/^(auto|highres|hd2880|hd2160|hd1440|hd1080|hd720|large|medium|small|tiny)$/, sent='';
+      function P(){return document.getElementById('movie_player')||document.querySelector('.html5-video-player')}
+      window.addEventListener('message',function(e){
+        var d=e.data; if(e.source!==window||!d||d.__vantaCmd!=='quality'||typeof d.q!=='string'||!OK.test(d.q))return;
+        var p=P(); if(!p)return;
+        try{ if(d.q==='auto'){ if(p.setPlaybackQualityRange)p.setPlaybackQualityRange('tiny','highres'); if(p.setPlaybackQuality)p.setPlaybackQuality('auto'); }
+             else { if(p.setPlaybackQualityRange)p.setPlaybackQualityRange(d.q,d.q); if(p.setPlaybackQuality)p.setPlaybackQuality(d.q); } }catch(x){}
+      });
+      setInterval(function(){
+        var p=P(); if(!p||!p.getAvailableQualityLevels)return;
+        try{ var l=p.getAvailableQualityLevels()||[], c=(p.getPlaybackQuality&&p.getPlaybackQuality())||'', k=l.join(',')+'|'+c;
+             if(k!==sent){ sent=k; window.postMessage({__vantaQ:1,levels:l,cur:c},'*'); } }catch(x){}
+      },1000);
+    })();
+    """#
     private static let channelPattern = try! NSRegularExpression(pattern: "^UC[A-Za-z0-9_-]{22}$")
     private static let safariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -96,6 +118,11 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     }
     func setRate(_ r: Double) { run("rate", r) }
     func pip() { run("pip") }
+    /// q is a YouTube quality name ("auto", "hd1080", …); anything else is dropped here and again in the page.
+    func setQuality(_ q: String) {
+        guard QualityLevel.valid(q) else { return }
+        webView.evaluateJavaScript("window.postMessage({__vantaCmd:'quality',q:'\(q)'},'*')")
+    }
     /// What the page looks like right now (title, first words, ad classes), for the failure signal. Always calls back (empty after 1.5 s if the script is not there).
     private var snapDone: (([String: String]) -> Void)?
     func snapshot(_ done: @escaping ([String: String]) -> Void) {
@@ -118,6 +145,8 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         case "error": if let v = b["v"] as? Int { onError?(v) }
         case "ad": onAd?((b["v"] as? Int) == 1)
         case "tick": if let t = b["t"] as? Double, let d = b["d"] as? Double { onTick?(t, d, b["m"] as? Bool ?? false) }
+            if let h = b["h"] as? Int { onSize?(h) }
+        case "q": if let l = b["levels"] as? [String], let c = b["cur"] as? String { onQuality?(l.filter(QualityLevel.valid).filter { $0 != "auto" }, QualityLevel.valid(c) ? c : "") }
         case "meta": if let c = b["c"] as? String, Self.channelPattern.firstMatch(in: c, range: NSRange(c.startIndex..., in: c)) != nil {
             onMeta?(c, String((b["a"] as? String ?? "").prefix(120)), String((b["t"] as? String ?? "").prefix(200)))
         }

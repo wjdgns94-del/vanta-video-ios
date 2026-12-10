@@ -3,6 +3,18 @@ import SwiftUI
 @main
 struct VantaApp: App {
     @StateObject private var player = PlayerStore()
+    init() {
+        // YouTube's tab bar: near-black, every icon white (the selected one is filled), no hairline.
+        let item = UITabBarItemAppearance()
+        for s in [item.normal, item.selected] { s.iconColor = .white; s.titleTextAttributes = [.foregroundColor: UIColor.white] }
+        let a = UITabBarAppearance()
+        a.configureWithOpaqueBackground()
+        a.backgroundColor = UIColor(red: 15 / 255, green: 15 / 255, blue: 15 / 255, alpha: 1)
+        a.shadowColor = nil
+        a.stackedLayoutAppearance = item; a.inlineLayoutAppearance = item; a.compactInlineLayoutAppearance = item
+        UITabBar.appearance().standardAppearance = a
+        UITabBar.appearance().scrollEdgeAppearance = a
+    }
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(player).environmentObject(player.library).environmentObject(player.library.account).preferredColorScheme(.dark)
@@ -10,18 +22,35 @@ struct VantaApp: App {
     }
 }
 
+/// YouTube's Shorts mark (no glyph for it in SF Symbols): a tall rounded clip with a play triangle.
+enum ShortsIcon {
+    static func image(filled: Bool) -> Image {
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+            let body = UIBezierPath(roundedRect: CGRect(x: 5.5, y: 2, width: 13, height: 20), cornerRadius: 4.5)
+            body.lineWidth = 2
+            let tri = UIBezierPath()
+            tri.move(to: CGPoint(x: 10, y: 8)); tri.addLine(to: CGPoint(x: 10, y: 16)); tri.addLine(to: CGPoint(x: 16, y: 12)); tri.close()
+            UIColor.black.setFill(); UIColor.black.setStroke()
+            if filled { body.fill(); tri.fill(with: .clear, alpha: 1) } else { body.stroke(); tri.fill() }
+        }
+        return Image(uiImage: img.withRenderingMode(.alwaysTemplate))
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var player: PlayerStore
-    @AppStorage("vanta.tab") private var tab = 0 // 0 home, 2 library (as before), 3 Shorts, 4 subscriptions; 1 = the old search tab: opens search
+    @AppStorage("vanta.tab") private var tab = 0 // 0 home, 2 library (as before), 3 Shorts, 4 subscriptions; 1 = the old search tab: opens search; 5 = the + sheet (never stays selected)
     @State private var showIntro = true // once per launch
+    @State private var creating = false
+    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var shown: Int { tab == 1 ? 0 : tab }
 
     var body: some View {
-        TabView(selection: Binding(get: { tab == 1 ? 0 : tab }, set: { tab = $0 })) {
-            HomeView().tabItem { Label("홈", systemImage: "house.fill") }.tag(0)
-            ShortsTab().tabItem { Label("Shorts", systemImage: "play.square.stack.fill") }.tag(3)
-            SubscriptionsTab().tabItem { Label("구독", systemImage: "rectangle.stack.badge.play.fill") }.tag(4)
-            LibraryView().tabItem { Label("보관함", systemImage: "play.square.fill") }.tag(2)
+        HStack(spacing: 0) {
+            if onPad { rail }
+            tabs
         }
+        .background(YT.bg.ignoresSafeArea())
         .tint(.white) // YouTube's own tab bar: the selected tab is white, not coloured
         .overlay { PlayerLayer() }
         .overlay { if showIntro { IntroView { showIntro = false } } }
@@ -30,6 +59,7 @@ struct RootView: View {
             if UserDefaults.standard.bool(forKey: "vanta.landscape"), let sc = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                 sc.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
             }
+            if UserDefaults.standard.bool(forKey: "vanta.openCreate") { try? await Task.sleep(nanoseconds: 6_000_000_000); creating = true }
             let mode = UserDefaults.standard.integer(forKey: "vanta.demo")
             guard mode >= 2 else { return }
             try? await Task.sleep(nanoseconds: 9_000_000_000)
@@ -49,6 +79,45 @@ struct RootView: View {
             else { player.demoPlayer(v, list: player.library.feed, mode: mode) }
         }
         #endif
+    }
+
+    private var tabs: some View {
+        TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { tab = $0 } })) {
+            HomeView().tabItem { Label("홈", systemImage: "house") }.tag(0)
+            ShortsTab().tabItem { Label { Text("Shorts") } icon: { ShortsIcon.image(filled: shown == 3) } }.tag(3)
+            Color.clear.tabItem { Label("만들기", systemImage: "plus.circle") }.tag(5)
+            SubscriptionsTab().tabItem { Label("구독", systemImage: "rectangle.stack.badge.play") }.tag(4)
+            LibraryView().tabItem { Label("나", systemImage: "person.crop.circle") }.tag(2)
+        }
+        .toolbarBackground(YT.bg, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
+        .toolbar(onPad ? .hidden : .automatic, for: .tabBar)
+        .sheet(isPresented: $creating) { CreateSheet().environmentObject(player).environmentObject(player.library) }
+    }
+
+    /// iPad: YouTube keeps its tabs in a slim bar on the left.
+    private var rail: some View {
+        VStack(spacing: 6) {
+            railItem("house", "홈", 0)
+            railItem("shorts", "Shorts", 3)
+            railItem("plus.circle", "만들기", 5)
+            railItem("rectangle.stack.badge.play", "구독", 4)
+            railItem("person.crop.circle", "나", 2)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 12).padding(.horizontal, 6).frame(width: 84).background(YT.bg)
+    }
+    private func railItem(_ symbol: String, _ title: String, _ value: Int) -> some View {
+        let on = value != 5 && shown == value
+        return Button { if value == 5 { creating = true } else { tab = value } } label: {
+            VStack(spacing: 4) {
+                Group { if symbol == "shorts" { ShortsIcon.image(filled: on).renderingMode(.template) } else { Image(systemName: symbol).symbolVariant(on ? .fill : .none) } }
+                    .font(.system(size: 22)).frame(height: 26)
+                Text(title).font(Pro.medium.font(11, relativeTo: .caption2))
+            }
+            .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 60)
+            .background(on ? YT.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

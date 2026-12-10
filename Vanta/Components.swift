@@ -55,61 +55,94 @@ struct WatchedBar: View {
 struct DurationBadge: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
-            .padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        Text(text).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white)
+            .padding(.horizontal, 4).padding(.vertical, 1).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .padding(8)
     }
 }
 
-/// Context menu every video shares: save, add to a playlist, share.
-struct VideoMenu: ViewModifier {
+/// What every video's menu offers (YouTube's ⋮ and long press): save, add to a playlist, share, not interested.
+struct VideoMenuItems: View {
     @EnvironmentObject var lib: LibraryStore
+    let video: Video
+    @Binding var addOpen: Bool
+    var body: some View {
+        Button { lib.toggleSaved(video) } label: { Label(lib.isSaved(video) ? "저장 취소" : "저장", systemImage: lib.isSaved(video) ? "bookmark.slash" : "bookmark") }
+        Button { addOpen = true } label: { Label("재생목록에 추가…", systemImage: "text.badge.plus") }
+        ShareLink(item: video.shareURL) { Label("공유", systemImage: "square.and.arrow.up") }
+        Button { lib.toggleDisliked(video) } label: { Label("관심 없음", systemImage: "nosign") }
+    }
+}
+
+/// Context menu every video shares (long press).
+struct VideoMenu: ViewModifier {
     let video: Video
     @State private var addOpen = false
     func body(content: Content) -> some View {
         content
-            .contextMenu {
-                Button { lib.toggleSaved(video) } label: { Label(lib.isSaved(video) ? "저장 취소" : "저장", systemImage: lib.isSaved(video) ? "bookmark.slash" : "bookmark") }
-                Button { addOpen = true } label: { Label("재생목록에 추가…", systemImage: "text.badge.plus") }
-                ShareLink(item: video.shareURL) { Label("공유", systemImage: "square.and.arrow.up") }
-            }
+            .contextMenu { VideoMenuItems(video: video, addOpen: $addOpen) }
             .sheet(isPresented: $addOpen) { AddToPlaylistSheet(video: video) }
     }
 }
 extension View { func videoMenu(_ v: Video) -> some View { modifier(VideoMenu(video: v)) } }
 
-/// Full-width card: big thumbnail, then channel picture, title and a quiet meta line. The home feed's unit.
+/// A grid of cards: one column edge to edge on a phone (YouTube's feed), several columns with a small margin on a wide screen.
+struct CardGrid<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        let wide = sizeClass == .regular
+        LazyVGrid(columns: wide ? [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)] : [GridItem(.flexible())], spacing: wide ? 20 : 0) { content() }
+            .padding(.horizontal, wide ? 16 : 0)
+    }
+}
+
+/// YouTube's feed card: the thumbnail runs edge to edge on a phone (rounded on iPad), under it the channel picture, a two line title, "channel · views · time", and the ⋮ menu.
 struct VideoCard: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     let video: Video
     let list: [Video]
+    @State private var addOpen = false
     private var watched: Double? { lib.history.first { $0.id == video.id }.map(\.progress).flatMap { $0 > 0.02 && $0 < 0.94 ? $0 : nil } }
 
     var body: some View {
-        Button { player.play(video, in: list); player.expanded = true } label: {
-            VStack(alignment: .leading, spacing: 10) {
+        let wide = sizeClass == .regular
+        VStack(alignment: .leading, spacing: 0) {
+            Button { player.play(video, in: list); player.expanded = true } label: {
                 Thumb(video: video, hq: true)
                     .overlay(alignment: .bottomTrailing) { if let d = video.duration { DurationBadge(text: d) } }
                     .overlay(alignment: .bottom) { if let w = watched { WatchedBar(progress: w) } }
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                HStack(alignment: .top, spacing: 12) {
-                    ChannelAvatar(name: video.channelName, id: video.channelID, url: lib.subs.first { $0.id == video.channelID }?.avatar ?? video.avatar, size: 36)
-                    VStack(alignment: .leading, spacing: 3) {
-                        // iPad grid (several columns side by side): two lines reserved so the channel line and views of neighbouring cards line up; a phone has one column, no gap
-                        Text(video.title).font(Pro.semibold.font(16, relativeTo: .body)).lineLimit(2, reservesSpace: sizeClass == .regular).multilineTextAlignment(.leading).foregroundStyle(.primary)
-                        Text([video.channelName, video.meta].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
+                    .clipShape(RoundedRectangle(cornerRadius: wide ? 12 : 0, style: .continuous))
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(PressStyle(scale: 0.99))
+            HStack(alignment: .top, spacing: 0) {
+                Button { player.play(video, in: list); player.expanded = true } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        ChannelAvatar(name: video.channelName, id: video.channelID, url: lib.subs.first { $0.id == video.channelID }?.avatar ?? video.avatar, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            // iPad grid (several columns side by side): two lines reserved so neighbouring cards line up; a phone has one column, no gap
+                            Text(video.title).font(Pro.semibold.font(15, relativeTo: .body)).lineLimit(2, reservesSpace: wide).multilineTextAlignment(.leading).foregroundStyle(YT.primary)
+                            Text([video.channelName, video.meta].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).lineLimit(1).multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.99))
+                Menu { VideoMenuItems(video: video, addOpen: $addOpen) } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 16, weight: .semibold)).foregroundStyle(YT.primary).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("더보기")
+            }
+            .padding(.leading, wide ? 0 : 12).padding(.trailing, wide ? 0 : 0).padding(.top, 12).padding(.bottom, wide ? 4 : 16)
         }
-        .buttonStyle(PressStyle(scale: 0.985))
-        .videoMenu(video)
-        .accessibilityLabel("\(video.title), \(video.channelName)")
+        .contextMenu { VideoMenuItems(video: video, addOpen: $addOpen) }
+        .sheet(isPresented: $addOpen) { AddToPlaylistSheet(video: video) }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -144,15 +177,21 @@ struct VideoRow: View {
     }
 }
 
+/// YouTube's subscribe pill: white with black text; once subscribed a grey pill with a bell.
 struct SubscribeButton: View {
     @EnvironmentObject var lib: LibraryStore
     let channel: Channel
+    var wide = false
     var body: some View {
         let on = lib.isSubscribed(channel.id)
         Button { withAnimation(.snappy) { lib.toggleSub(channel) } } label: {
-            Text(on ? "구독 중" : "구독").font(Pro.semibold.font(14)).padding(.horizontal, 16).frame(minHeight: 44)
-                .foregroundStyle(on ? Color.secondary : Color.black)
-                .background(on ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(Color.white), in: Capsule()).contentShape(Capsule())
+            HStack(spacing: 6) {
+                if on { Image(systemName: "bell").font(.system(size: 14, weight: .medium)) }
+                Text(on ? "구독중" : "구독").font(Pro.semibold.font(14))
+            }
+            .padding(.horizontal, 16).frame(maxWidth: wide ? .infinity : nil, minHeight: 36)
+            .foregroundStyle(on ? YT.primary : Color.black)
+            .background(on ? AnyShapeStyle(YT.surface) : AnyShapeStyle(Color.white), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sensoryFeedback(.success, trigger: on)
@@ -182,8 +221,6 @@ struct SectionTitle: View {
     var body: some View { Text(text).font(Pro.extrabold.font(22, relativeTo: .title2)).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
-/// Wide screens (iPad) get as many columns as fit; a phone gets one.
-let cardColumns = [GridItem(.adaptive(minimum: 340), spacing: 20, alignment: .top)]
 
 /// Tall cover of a Short for the full-screen player: the same picture slides in under the finger and covers the player until the video starts.
 struct ShortThumb: View {

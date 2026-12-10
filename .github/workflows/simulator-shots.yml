@@ -126,6 +126,12 @@ jobs:
             snap subs_tab 30 -vanta.tab 4 -vanta.demo 1
             snap shorts_player 60 -vanta.tab 0 -vanta.demo 7
             snap search_empty 10 -vanta.tab 1 -vanta.query vanta-empty
+            # YouTube-parity screens: create sheet, player settings and quality menus (demo player), and the real quality list of a real video
+            snap create 14 -vanta.tab 0 -vanta.demo 1 -vanta.openCreate 1
+            snap player_settings 30 -vanta.tab 0 -vanta.demo 2 -vanta.openQuality 1 -vanta.sheetPage 0
+            snap quality_menu 30 -vanta.tab 0 -vanta.demo 2 -vanta.openQuality 1 -vanta.sheetPage 1
+            snap quality_advanced 30 -vanta.tab 0 -vanta.demo 2 -vanta.openQuality 1 -vanta.sheetPage 2
+            snap quality_real 90 -vanta.tab 0 -vanta.demo 5 -vanta.video dQw4w9WgXcQ -vanta.openQuality 1 -vanta.sheetPage 1
             # real playback attempt, then keep the app's own failure log (signals.jsonl) from this very run
             # real playback of a video the runner is allowed to load (runner_probe: dQw4w9WgXcQ), then the same through the official player only
             DOC="$(xcrun simctl get_app_container "$UDID" $APP data)/Documents"

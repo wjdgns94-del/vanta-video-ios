@@ -14,6 +14,8 @@ struct PlayerLayer: View {
     @State private var shortAxis = 0        // Shorts: which way this drag was decided to go, so up/down and sideways are never mixed: 0 undecided, 1 vertical, 2 sideways
     @ObservedObject private var chCache = ChannelInfoCache.shared
     @State private var flash: Double?
+    @State private var settingsOpen = false
+    @State private var shortComments = false
     @State private var padFull = false // iPad cannot be rotated by the app: full screen is a layout change there
 
     var body: some View {
@@ -29,9 +31,9 @@ struct PlayerLayer: View {
             let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
             let fullH: CGFloat = landscape || short ? H : portraitH
             let vh: CGFloat = full ? fullH : 58.5
-            let vx: CGFloat = full ? 0 : 12 + safe.leading
+            let vx: CGFloat = full ? 0 : safe.leading
             let fullY: CGFloat = landscape || short ? 0 : safe.top
-            let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 - 10 // sits 10 pt above the real tab bar (or the home bar when there is none, e.g. iPad's top tab bar)
+            let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 // sits right on the real tab bar like YouTube's mini player (or on the home bar when there is none, e.g. iPad's side rail)
             let vy: CGFloat = full ? fullY : miniY
             ZStack(alignment: .topLeading) {
                 if full {
@@ -41,10 +43,9 @@ struct PlayerLayer: View {
                     }
                 }
                 if player.current != nil {
-                    if !full { // mini player: a card behind video + title so the text never sits on the page content
-                        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.regularMaterial)
-                            .frame(width: W - 12 - safe.leading - safe.trailing, height: vh + 12)
-                            .offset(x: 6 + safe.leading, y: vy - 6).allowsHitTesting(false)
+                    if !full { // mini player: YouTube's flat bar behind video + title, a thin red progress line along its bottom edge
+                        Rectangle().fill(YT.sheet).frame(width: W, height: vh).offset(x: 0, y: vy).allowsHitTesting(false)
+                        MiniProgress(clock: player.clock).frame(width: W, height: 2).offset(x: 0, y: vy + vh - 2).allowsHitTesting(false)
                     }
                     if short, drag != 0, let n = drag < 0 ? player.nextVideo : player.previousVideo { // the next (or previous) Short rides in under the finger
                         ShortThumb(video: n).frame(width: W, height: H).offset(x: dragX, y: (drag < 0 ? H : -H) + drag)
@@ -60,7 +61,7 @@ struct PlayerLayer: View {
                         if full { controls(landscape: landscape, short: short, safe: safe) }
                     }
                     .frame(width: vw, height: vh)
-                    .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 10, style: .continuous))
+                    .clipShape(Rectangle())
                     .offset(x: vx + (short ? dragX : 0), y: vy + (full ? (short ? drag : max(0, drag)) : 0))
                     // Global space: the view moves with the finger (offset), so a local translation would shrink while dragging and never pass the threshold.
                     .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { v in
@@ -89,7 +90,17 @@ struct PlayerLayer: View {
             .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: player.expanded)
             .allowsHitTesting(player.current != nil)
         }
+        .sheet(isPresented: $settingsOpen) { PlayerSettingsSheet().environmentObject(player) }
+        .sheet(isPresented: $shortComments) { shortCommentsSheet }
         .sheet(item: $channelSheet) { c in NavigationStack { ChannelView(channel: c).toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { channelSheet = nil } } } }.environmentObject(player).environmentObject(lib) }
+        #if DEBUG
+        .task(id: player.current?.id) { // simulator screenshots: -vanta.openQuality 1 opens the ⚙ sheet once the video has told which qualities it offers (-vanta.sheetPage 0|1|2|3 picks the page)
+            guard UserDefaults.standard.integer(forKey: "vanta.openQuality") > 0, player.current != nil else { return }
+            for _ in 0..<60 { if !player.qualityLevels.isEmpty { break }; try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            settingsOpen = true
+        }
+        #endif
         .onChange(of: player.isPlaying) { _, _ in kick() }
         .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; kick() } // a video picked inside the channel sheet must not stay hidden behind it
         .onChange(of: player.expanded) { _, on in if !on { padFull = false } }
@@ -180,14 +191,8 @@ struct PlayerLayer: View {
             else if player.path == .embed && showControls {
                 VStack { Spacer(); Text("공식 플레이어로 재생 중 · 광고가 나올 수 있어요").font(Pro.medium.font(12)).padding(.horizontal, 12).padding(.vertical, 6).glassSurface(Capsule()).padding(.bottom, 44) }
             }
-            if short && player.path != .failed && !player.adActive {
-                VStack(alignment: .leading, spacing: 3) { // always visible: what this Short is
-                    Spacer()
-                    Text(player.current?.title ?? "").font(Pro.semibold.font(15)).lineLimit(2).foregroundStyle(.white)
-                    Text(player.current?.channelName ?? "").font(Pro.medium.font(13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-                }
-                .padding(.horizontal, 16).padding(.bottom, (showControls || !player.isPlaying ? 84 : 28) + safeBottom)
-                .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
+            if short && player.path != .failed && !player.adActive, let v = player.current {
+                shortOverlay(v, bottom: (showControls || !player.isPlaying ? 84 : 28) + safeBottom) // always visible: who and what this Short is, and YouTube's right-hand buttons
             }
             if player.path != .failed && !player.adActive {
                 if showControls || !player.isPlaying {
@@ -199,7 +204,7 @@ struct PlayerLayer: View {
                             Spacer()
                             if !short { roundButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: landscape ? "전체 화면 끝내기" : "전체 화면") { rotate(toLandscape: !landscape) } }
                             if player.path == .watch { roundButton("pip.enter", label: "화면 속 화면") { player.pip() } }
-                            speedMenu
+                            roundButton("gearshape", label: "설정") { settingsOpen = true }
                         }
                         .padding(.horizontal, 12).padding(.top, 8 + safeTop)
                         Spacer()
@@ -248,18 +253,6 @@ struct PlayerLayer: View {
         .buttonStyle(PressStyle()).accessibilityLabel(label)
     }
 
-    private var speedMenu: some View {
-        Menu {
-            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                Button { player.setRate(r) } label: { if player.rate == r { Label(rateText(r), systemImage: "checkmark") } else { Text(rateText(r)) } }
-            }
-        } label: {
-            Text(rateText(player.rate)).font(Pro.semibold.font(14).monospacedDigit()).foregroundStyle(.white).frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).glassSurface(Capsule(), interactive: true)
-        }
-        .accessibilityLabel("재생 속도")
-    }
-    private func rateText(_ r: Double) -> String { (r == r.rounded() ? String(Int(r)) : String(format: "%g", r)) + "x" }
-
     private func miniBar(x: CGFloat, y: CGFloat, h: CGFloat, W: CGFloat) -> some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
@@ -280,59 +273,134 @@ struct PlayerLayer: View {
         .offset(x: x, y: y)
     }
 
-    // MARK: details under the video
+    // MARK: Shorts overlay (YouTube's: right-hand buttons, channel + subscribe, title)
+    private func shortOverlay(_ v: Video, bottom: CGFloat) -> some View {
+        let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar ?? v.avatar ?? chCache.avatar(cid)) }
+        return ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Spacer()
+                HStack(spacing: 10) {
+                    ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 32)
+                    Text(v.channelName).font(Pro.semibold.font(14)).foregroundStyle(.white).lineLimit(1)
+                    if let ch { SubscribeButton(channel: ch) }
+                }
+                Text(v.title).font(Pro.medium.font(14)).lineLimit(2).foregroundStyle(.white)
+            }
+            .padding(.leading, 16).padding(.trailing, 76).padding(.bottom, bottom)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 18) {
+                Spacer()
+                railButton(lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup", "좋아요", on: lib.isLiked(v)) { lib.toggleLiked(v) }
+                railButton(lib.isDisliked(v) ? "hand.thumbsdown.fill" : "hand.thumbsdown", "싫어요", on: lib.isDisliked(v)) { lib.toggleDisliked(v) }
+                railButton("text.bubble", "댓글", on: false) { shortComments = true }
+                ShareLink(item: v.shareURL) { railLabel("arrowshape.turn.up.right", "공유", on: false) }
+            }
+            .padding(.trailing, 8).padding(.bottom, bottom)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+    private func railButton(_ symbol: String, _ text: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { railLabel(symbol, text, on: on) }.buttonStyle(PressStyle()).accessibilityLabel(text)
+    }
+    private func railLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 24)).frame(width: 48, height: 40)
+            Text(text).font(Pro.medium.font(12))
+        }
+        .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 3).frame(minWidth: 56, minHeight: 64).contentShape(Rectangle())
+    }
+    private var shortCommentsSheet: some View {
+        NavigationStack {
+            ScrollView {
+                if let v = player.current, account.available { CommentsBlock(video: v).padding(16) }
+                else { Text("댓글을 보려면 Google 로그인이 필요해요. 나 > 설정에서 로그인할 수 있어요.").font(Pro.medium.font(14)).foregroundStyle(.secondary).padding(24) }
+            }
+            .navigationTitle("댓글").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { shortComments = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    // MARK: details under the video (YouTube's watch page: title, views and date, channel row, action pills, comments card, related cards)
     private func details(bottom: CGFloat) -> some View {
         ScrollView {
             if let v = player.current {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(v.title.isEmpty ? "불러오는 중…" : v.title).font(Pro.extrabold.font(20, relativeTo: .title3)).lineLimit(4)
-                    if !v.meta.isEmpty { Text(v.meta).font(Pro.medium.font(13)).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(v.title.isEmpty ? "불러오는 중…" : v.title).font(Pro.semibold.font(17, relativeTo: .headline)).foregroundStyle(YT.primary).lineLimit(2)
+                        if !v.meta.isEmpty { Text(v.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary) }
+                    }
+                    .padding(.horizontal, 12).padding(.top, 12)
                     if !v.channelName.isEmpty || v.channelID != nil {
                         let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar ?? v.avatar ?? chCache.avatar(cid)) }
                         HStack(spacing: 12) {
                             Button { if let ch { channelSheet = ch } } label: {
                                 HStack(spacing: 10) {
-                                    ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 40)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(v.channelName).font(Pro.semibold.font(15)).lineLimit(1).foregroundStyle(.primary)
-                                        if let n = v.channelID.flatMap({ chCache.info[$0]?.subs }) { Text(n).font(Pro.medium.font(12)).foregroundStyle(.secondary).lineLimit(1) }
+                                    ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 36)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(v.channelName).font(Pro.semibold.font(14)).lineLimit(1).foregroundStyle(YT.primary)
+                                        if let n = v.channelID.flatMap({ chCache.info[$0]?.subs }) { Text(n).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).lineLimit(1) }
                                     }
                                 }
                             }.buttonStyle(.plain)
                             Spacer(minLength: 0)
                             if let ch { SubscribeButton(channel: ch) }
                         }
+                        .padding(.horizontal, 12)
                     }
                     actions(v)
-                    CommentsBlock(video: v)
+                    CommentsBlock(video: v).padding(.horizontal, 12)
                     if !player.upNext.isEmpty {
                         // like YouTube's watch page: the related videos are the same big cards as the home feed
-                        LazyVGrid(columns: cardColumns, spacing: 24) { ForEach(player.upNext.prefix(25)) { VideoCard(video: $0, list: player.queue) } }.padding(.top, 6)
+                        CardGrid { ForEach(player.upNext.prefix(25)) { VideoCard(video: $0, list: player.queue) } }.padding(.top, 8)
                     }
                 }
-                .padding(16)
+                .padding(.bottom, 16)
                 .task(id: v.channelID) { if let c = v.channelID { chCache.load(c, full: true) } }
             }
         }
         .contentMargins(.bottom, bottom + 12, for: .scrollContent) // the last row must clear the home bar
-        .background(Color(white: 0.04))
+        .background(YT.bg)
     }
 
+    /// YouTube's action pills, scrolling sideways: like | dislike, share, save, add to a playlist.
     private func actions(_ v: Video) -> some View {
-        HStack(spacing: 10) {
-            chip(lib.isSaved(v) ? "bookmark.fill" : "bookmark", lib.isSaved(v) ? "저장됨" : "저장", on: lib.isSaved(v)) { lib.toggleSaved(v) }
-            if account.signedIn { chip(lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup", "좋아요", on: lib.isLiked(v)) { lib.toggleLiked(v) } }
-            AddChip(video: v)
-            ShareLink(item: v.shareURL) { chipLabel("square.and.arrow.up", "공유", on: false) }
-            Spacer(minLength: 0)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    Button { lib.toggleLiked(v) } label: { Image(systemName: lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup").font(.system(size: 17)).padding(.horizontal, 14).frame(minHeight: 36).contentShape(Rectangle()) }
+                        .buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: lib.isLiked(v)).accessibilityLabel("좋아요")
+                    Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 20)
+                    Button { lib.toggleDisliked(v) } label: { Image(systemName: lib.isDisliked(v) ? "hand.thumbsdown.fill" : "hand.thumbsdown").font(.system(size: 17)).padding(.horizontal, 14).frame(minHeight: 36).contentShape(Rectangle()) }
+                        .buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: lib.isDisliked(v)).accessibilityLabel("싫어요")
+                }
+                .foregroundStyle(YT.primary).background(YT.surface, in: Capsule())
+                ShareLink(item: v.shareURL) { chipLabel("arrowshape.turn.up.right", "공유", on: false) }
+                chip(lib.isSaved(v) ? "bookmark.fill" : "bookmark", lib.isSaved(v) ? "저장됨" : "저장", on: lib.isSaved(v)) { lib.toggleSaved(v) }
+                AddChip(video: v)
+            }
+            .padding(.horizontal, 12)
         }
     }
     private func chip(_ symbol: String, _ text: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { chipLabel(symbol, text, on: on) }.buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: on)
     }
     private func chipLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
-        Label(text, systemImage: symbol).font(Pro.semibold.font(14)).foregroundStyle(on ? Brand.accent : .primary)
-            .padding(.horizontal, 14).frame(minHeight: 44).background(Color.white.opacity(0.1), in: Capsule()).contentShape(Capsule())
+        Label(text, systemImage: symbol).font(Pro.medium.font(14)).foregroundStyle(on ? Brand.accent : YT.primary)
+            .padding(.horizontal, 12).frame(minHeight: 36).background(YT.surface, in: Capsule()).contentShape(Capsule())
+    }
+}
+
+/// Thin red line along the bottom of the mini player: how far the video is.
+struct MiniProgress: View {
+    @ObservedObject var clock: PlayerClock
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.white.opacity(0.2))
+                Rectangle().fill(Brand.red).frame(width: g.size.width * min(1, max(0, clock.duration > 0 ? clock.position / clock.duration : 0)))
+            }
+        }
     }
 }
 
@@ -341,8 +409,8 @@ struct AddChip: View {
     @State private var open = false
     var body: some View {
         Button { open = true } label: {
-            Label("재생목록", systemImage: "text.badge.plus").font(Pro.semibold.font(14)).foregroundStyle(.primary)
-                .padding(.horizontal, 14).frame(minHeight: 44).background(Color.white.opacity(0.1), in: Capsule()).contentShape(Capsule())
+            Label("재생목록", systemImage: "text.badge.plus").font(Pro.medium.font(14)).foregroundStyle(YT.primary)
+                .padding(.horizontal, 12).frame(minHeight: 36).background(YT.surface, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sheet(isPresented: $open) { AddToPlaylistSheet(video: video) }

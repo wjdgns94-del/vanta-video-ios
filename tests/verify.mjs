@@ -114,13 +114,21 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
   ok(/shortAxis = abs\(t\.width\) > abs\(t\.height\) \* 1\.3 \? 2 : 1/.test(v) && /player\.close\(\); dragX = 0/.test(v), 'Shorts: sideways swipe closes, direction locked per drag so it never mixes with up/down');
   ok(/let safeTop: CGFloat = landscape \|\| short/.test(v) && /let safeBottom: CGFloat = landscape \|\| short \? safe\.bottom/.test(v) && /contentMargins\(\.bottom, bottom \+ 12/.test(v), 'safe areas: Shorts/landscape controls clear the notch and home bar; detail list clears the home bar');
   ok(/channelSheet = nil/.test(v) && /CommentsBlock\(video: v\)/.test(v), 'channel sheet closes when a video is picked in it; comments row under the video');
-  ok(/lineLimit\(2, reservesSpace: sizeClass == \.regular\)/.test(src['Components.swift']) && /ChannelAvatar\(name: video\.channelName/.test(src['Components.swift']), 'cards: iPad grid reserves two title lines (rows line up), phone does not, channel picture from the list or the channel page');
+  ok(/lineLimit\(2, reservesSpace: wide\)/.test(src['Components.swift']) && /ChannelAvatar\(name: video\.channelName/.test(src['Components.swift']), 'cards: iPad grid reserves two title lines (rows line up), phone does not, channel picture from the list or the channel page');
+  { // quality menu: only names from one list ever reach the page, and only what the video offers is shown
+    const names = /static let order = \[([^\]]+)\]/.exec(src['Quality.swift'])[1].match(/"(\w+)"/g).map(x => x.slice(1, -1));
+    const page = /var OK=\/\^\(auto\|([^)]+)\)\$\//.exec(src['PlayerEngine.swift'])[1].split('|');
+    ok(names.length === page.length && names.every(n => page.includes(n)), 'quality: the names the app sends and the page script accepts are the same list');
+    ok(/ForEach\(player\.qualityLevels/.test(src['Quality.swift']) && /func setQuality\(_ q: String\) \{\s*guard QualityLevel\.valid\(q\)/.test(src['PlayerEngine.swift']), 'quality: only the levels the video reports are listed; an unknown name is never sent');
+    ok(/QualityPrefs\.mode\(cellular: NetKind\.shared\.cellular\)/.test(src['PlayerStore.swift']) && /QualityDefaultsView/.test(src['SearchLibraryViews.swift']), 'quality: default per Wi-Fi / mobile data is applied to every new video and set in Settings');
+  }
   ok(/commentThreads/.test(src['Account.swift']) && !/commentThreads/.test(swift.replace(src['Account.swift'], '')), 'comments come only through the signed-in Data API (Account.swift)');
 }
 // 3. channel page (3 MB): picture, name, subscriber count; related + search lists carry the channel picture
 {
   const h = await (await fetch('https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
   ok(/<meta property="og:image" content="https:\/\/yt3\.googleusercontent\.com\/[^"]+=s900-/.test(h) && /<meta property="og:title" content="[^"]+"/.test(h) && /구독자 [0-9][0-9.,]*[천만억]?명/.test(h), 'channel page: og:image (=s900-), og:title and "구독자 …명" found (ChannelPage.parse)');
+  ok(/"banner":\{"imageBannerViewModel":\{"image":\{"sources":\[\{"url":"https:[^"]+"/.test(h) && /"canonicalBaseUrl":"\/@[A-Za-z0-9_.\-]+"/.test(h) && /"content":"동영상 [0-9][0-9.,]*[천만억]?개"/.test(h), 'channel page: banner, @handle and "동영상 …개" found (ChannelPage.parse, channel screen header)');
   const w = await (await fetch('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
   const a = w.indexOf('var ytInitialData = '), b = w.indexOf(';</script>', a);
   let n = 0, p = 0; (function f(o) { if (Array.isArray(o)) o.forEach(f); else if (o && typeof o === 'object') { if (o.lockupViewModel) { n++; if (o.lockupViewModel.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources?.length) p++; } else Object.values(o).forEach(f); } })(JSON.parse(w.slice(a + 20, b)).contents.twoColumnWatchNextResults.secondaryResults);

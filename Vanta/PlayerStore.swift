@@ -27,6 +27,10 @@ final class PlayerStore: ObservableObject {
     @Published private(set) var rate: Double = 1
     @Published private(set) var thumb: UIImage?
     @Published private(set) var diagLines: [String] = []
+    @Published private(set) var qualityLevels: [String] = [] // what this video offers, best first (empty = only 자동)
+    @Published private(set) var quality = QualityMode.auto
+    @Published private(set) var fixedQuality: String?          // the resolution chosen under 고급
+    @Published private(set) var videoHeight = 0                // pixels high, as the page really plays it now
     @Published var expanded = false
     #if DEBUG
     @Published var demoStill = false // simulator screenshots: show the thumbnail where the video would be
@@ -66,6 +70,15 @@ final class PlayerStore: ObservableObject {
             v.channelID = cid; if v.channelName.isEmpty { v.channelName = author }; if v.title.isEmpty { v.title = title }
             self.current = v
         }
+        yt.onQuality = { [weak self] levels, cur in
+            guard let self, self.path == .watch else { return }
+            let sorted = levels.sorted { QualityLevel.rank($0) < QualityLevel.rank($1) }
+            let first = self.qualityLevels.isEmpty && !sorted.isEmpty
+            self.qualityLevels = sorted
+            if first, self.quality != .auto { self.applyQuality() } // 자동 leaves the page alone; the video just told what it offers: now the chosen quality can be asked for
+            if !cur.isEmpty { self.log("화질 \(QualityLevel.label(cur)) (고를 수 있는 것 \(sorted.count)개)") }
+        }
+        yt.onSize = { [weak self] h in if let self, self.path == .watch, self.videoHeight != h { self.videoHeight = h } }
         yt.onSignal = { [weak self] k, d in Signals.send(k, stage: "watch", videoID: self?.current?.id, detail: d) }
         yt.onDiag = { [weak self] d in
             self?.log("유튜브 페이지: " + String(d.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ").prefix(150)))
@@ -74,6 +87,7 @@ final class PlayerStore: ObservableObject {
         embed.onState = { [weak self] in self?.ytState($0, .embed) }
         embed.onTick = { [weak self] t, d, m in self?.tick(t, d, muted: m, .embed) }
         embed.onError = { [weak self] c in self?.escalate(c, .embed) }
+        _ = NetKind.shared // starts listening for Wi-Fi / mobile data now, so the first video already knows which default quality applies
         setupRemote()
         Signals.flush()
     }
@@ -99,6 +113,7 @@ final class PlayerStore: ObservableObject {
     func demoPlayer(_ v: Video, list: [Video], mode: Int) {
         queue = list; index = list.firstIndex(of: v) ?? 0; current = v; demoStill = true
         position = 312; duration = 640; isPlaying = mode == 2; isLoading = false; adActive = mode == 3
+        qualityLevels = ["hd1080", "hd720", "large", "medium", "small", "tiny"]; videoHeight = 720 // what a real video reports, so the quality menu can be photographed
         if mode == 4 { path = .failed; failure = Self.reason(152) }
         expanded = true
         Task { await loadThumb(v) }
@@ -160,6 +175,27 @@ final class PlayerStore: ObservableObject {
     }
     func pip() { if path == .watch { yt.pip() } }
 
+    // MARK: quality
+    /// The level to ask the page for under the current choice.
+    private var qualityTarget: String {
+        switch quality {
+        case .auto: return "auto"
+        case .higher: return qualityLevels.first ?? "auto"
+        case .saver: return qualityLevels.last ?? "auto"
+        case .advanced: return fixedQuality.flatMap { qualityLevels.contains($0) ? $0 : nil } ?? "auto"
+        }
+    }
+    private func applyQuality() { if path == .watch { yt.setQuality(qualityTarget) } }
+    func setQuality(_ m: QualityMode, fixed: String? = nil) { quality = m; fixedQuality = m == .advanced ? fixed : nil; applyQuality() }
+    /// What the menu row shows: "자동(720p)" or the chosen name.
+    var qualitySummary: String {
+        switch quality {
+        case .auto: return videoHeight > 0 && path == .watch ? "자동(\(videoHeight)p)" : "자동"
+        case .advanced: return fixedQuality.map(QualityLevel.label) ?? "자동"
+        default: return quality.title
+        }
+    }
+
     func close() {
         watchdog?.cancel(); stopEngines()
         current = nil; queue = []; isPlaying = false; isLoading = false; adActive = false; expanded = false
@@ -174,6 +210,8 @@ final class PlayerStore: ObservableObject {
         current = v
         position = 0; duration = 0; isLoading = true; isPlaying = false; adActive = false; failure = nil
         thumb = nil; mutedTicks = 0; rateApplied = false; path = .watch; lastDiag = [:]; leavingWatch = false; watchCode = 0
+        qualityLevels = []; videoHeight = 0; fixedQuality = nil
+        quality = QualityPrefs.mode(cellular: NetKind.shared.cellular) // the default for this connection (Wi-Fi or mobile data)
         pendingSeek = library.resumePoint(v.id)
         log("재생 시작: \(v.title.prefix(40))")
         library.started(v)
