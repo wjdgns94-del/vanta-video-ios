@@ -118,16 +118,22 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if isWelcome { welcome }
-                else {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        Section { content } header: { chips }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if isWelcome { welcome }
+                    else {
+                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            Section { content } header: { chips }
+                        }
+                        .overlay(alignment: .top) { Color.clear.frame(height: 0).id("top") }
                     }
                 }
+                .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
+                .refreshable { topicVideos[topic] = nil; await lib.refreshFeed(); await lib.refreshRecommended(); if topic > 0 { await loadTopic() } }
+                .onReceive(NotificationCenter.default.publisher(for: .vantaReselect)) { n in // the Home tab tapped again: back to the top, like YouTube
+                    if (n.object as? Int) == 0 { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("top", anchor: .top) } }
+                }
             }
-            .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
-            .refreshable { topicVideos[topic] = nil; await lib.refreshFeed(); await lib.refreshRecommended(); if topic > 0 { await loadTopic() } }
             .topBar(search: $search)
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .navigationDestination(item: $openChannel) { ChannelView(channel: $0) }
@@ -175,7 +181,7 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         let list = topic == 0 ? lib.recommended : (topicVideos[topic] ?? [])
         if !list.isEmpty { CardGrid { ForEach(list) { VideoCard(video: $0, list: list) } }.padding(.top, 4) }
-        else if topic == 0 ? lib.recommending : topicLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+        else if topic == 0 ? lib.recommending : topicLoading { SkeletonFeed() }
         else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
         else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
     }
@@ -240,6 +246,7 @@ struct SubscriptionsTab: View {
     @State private var search = false
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if !lib.subs.isEmpty {
@@ -262,7 +269,7 @@ struct SubscriptionsTab: View {
                         }
                     }
                     if lib.feed.isEmpty {
-                        if lib.refreshing { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                        if lib.refreshing { SkeletonFeed() }
                         else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
                     } else {
                         if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary).padding(.horizontal, 16) }
@@ -270,9 +277,14 @@ struct SubscriptionsTab: View {
                     }
                 }
                 .padding(.top, 4)
+                .overlay(alignment: .top) { Color.clear.frame(height: 0).id("top") }
             }
             .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
             .refreshable { await lib.refreshFeed() }
+            .onReceive(NotificationCenter.default.publisher(for: .vantaReselect)) { n in
+                if (n.object as? Int) == 4 { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("top", anchor: .top) } }
+            }
+            }
             .topBar(search: $search)
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .task { if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() } }

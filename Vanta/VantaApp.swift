@@ -81,8 +81,11 @@ struct RootView: View {
         #endif
     }
 
+    /// The tab you are already on was tapped again: its list scrolls back to the top (YouTube does the same).
+    private func reselect(_ value: Int) { if value == shown { NotificationCenter.default.post(name: .vantaReselect, object: value) } }
+
     private var tabs: some View {
-        TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { tab = $0 } })) {
+        TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { reselect($0); tab = $0 } })) {
             HomeView().tabItem { Label("홈", systemImage: "house") }.tag(0)
             ShortsTab().tabItem { Label { Text("Shorts") } icon: { ShortsIcon.image(filled: shown == 3) } }.tag(3)
             Color.clear.tabItem { Label("만들기", systemImage: "plus.circle") }.tag(5)
@@ -108,7 +111,7 @@ struct RootView: View {
     }
     private func railItem(_ symbol: String, _ title: String, _ value: Int) -> some View {
         let on = value != 5 && shown == value
-        return Button { if value == 5 { creating = true } else { tab = value } } label: {
+        return Button { if value == 5 { creating = true } else { reselect(value); tab = value } } label: {
             VStack(spacing: 4) {
                 Group { if symbol == "shorts" { ShortsIcon.image(filled: on).renderingMode(.template) } else { Image(systemName: symbol).symbolVariant(on ? .fill : .none) } }
                     .font(.system(size: 22)).frame(height: 26)
@@ -149,4 +152,15 @@ struct IntroView: View {
             done()
         }
     }
+}
+
+extension Notification.Name { static let vantaReselect = Notification.Name("vanta.tabReselect") }
+
+/// Hiding the navigation bar switches off UIKit's swipe-from-the-left-edge to go back; this puts it back, like every screen in YouTube's app.
+extension UINavigationController: UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { viewControllers.count > 1 }
 }

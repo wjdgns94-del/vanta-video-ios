@@ -238,3 +238,33 @@ struct ShortThumb: View {
         .clipped()
     }
 }
+
+/// Grey placeholder cards while a feed loads: YouTube shows these (shaped like the cards) instead of a spinner.
+struct SkeletonFeed: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+    var body: some View {
+        let wide = sizeClass == .regular
+        CardGrid {
+            ForEach(0..<(wide ? 6 : 3), id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 12) {
+                    Rectangle().fill(YT.surface).aspectRatio(16 / 9, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: wide ? 12 : 0, style: .continuous))
+                    HStack(alignment: .top, spacing: 12) {
+                        Circle().fill(YT.surface).frame(width: 36, height: 36)
+                        VStack(alignment: .leading, spacing: 8) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(YT.surface).frame(height: 14)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(YT.surface).frame(width: 180, height: 12)
+                        }
+                    }
+                    .padding(.horizontal, wide ? 0 : 12)
+                }
+                .padding(.bottom, 16)
+            }
+        }
+        .opacity(dim ? 0.45 : 1)
+        .onAppear { guard !reduceMotion else { return }; withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true } }
+        .accessibilityElement(children: .ignore).accessibilityLabel("불러오는 중")
+    }
+}

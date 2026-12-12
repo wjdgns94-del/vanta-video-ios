@@ -7,15 +7,23 @@ for (const f of readdirSync('Vanta').filter(f => /\.(swift|js)$/.test(f))) src[f
 const swift = Object.entries(src).filter(([f]) => f.endsWith('.swift')).map(([, s]) => s).join('\n');
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 
-// 1. search page JSON: same keys Services.swift walks
+// 1. search page JSON: YouTube serves the results in one of two shapes (videoRenderer cards, or lockupViewModel cards, by experiment); Services.swift reads both
 {
-  const h = await (await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent('아이유'), { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
-  const a = h.indexOf('var ytInitialData = '), b = h.indexOf(';</script>', a);
-  let d; try { d = JSON.parse(h.slice(a + 20, b)); } catch { d = null; }
-  const vids = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'videoRenderer') vids.push(v); else w(v); } })(d);
-  ok(vids.length >= 8, `search page: ytInitialData parses, ${vids.length} videoRenderer`);
-  ok(vids.every(v => /^[\w-]{11}$/.test(v.videoId) && v.title?.runs?.[0]?.text && v.ownerText?.runs?.[0]?.text), 'search cards: videoId, title.runs, ownerText.runs');
-  ok(vids.filter(v => v.ownerText.runs[0].navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC')).length >= vids.length - 1, 'search cards: channel id from ownerText browseEndpoint');
+  let vids = [], lock = [], tries = 0;
+  const wlk = (o, f) => { if (Array.isArray(o)) o.forEach(x => wlk(x, f)); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (!f(k, v)) wlk(v, f); } };
+  while (tries++ < 4 && vids.length + lock.length < 8) { // a thin answer (a few cards) is YouTube varying its reply: ask again, up to 4 times
+    const h = await (await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent('아이유'), { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+    const a = h.indexOf('var ytInitialData = '), b = h.indexOf(';</script>', a);
+    let d; try { d = JSON.parse(h.slice(a + 20, b)); } catch { d = null; }
+    vids = []; lock = [];
+    wlk(d, (k, v) => { if (k === 'videoRenderer') { vids.push(v); return true; } if (k === 'lockupViewModel' && v?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') { lock.push(v); return true; } return false; });
+    if (vids.length + lock.length < 8) await new Promise(r => setTimeout(r, 2500));
+  }
+  ok(vids.length + lock.length >= 8, `search page: ytInitialData parses, ${vids.length} videoRenderer + ${lock.length} lockup video cards`);
+  ok(vids.every(v => /^[\w-]{11}$/.test(v.videoId) && v.title?.runs?.[0]?.text && v.ownerText?.runs?.[0]?.text) && lock.every(v => /^[\w-]{11}$/.test(v.contentId) && v.metadata?.lockupMetadataViewModel?.title?.content), 'search cards: videoId, title, channel name (either shape)');
+  ok(vids.filter(v => v.ownerText.runs[0].navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC')).length >= vids.length - 1
+     && lock.filter(v => (v.metadata.lockupMetadataViewModel.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId ?? v.metadata.lockupMetadataViewModel.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.commandRuns?.[0]?.onTap?.innertubeCommand?.browseEndpoint?.browseId)?.startsWith('UC')).length >= lock.length - 1, 'search cards: channel id (ownerText browseEndpoint, or the lockup avatar / channel-name tap)');
+  ok(/lockupItem/.test(src['Services.swift']) && /LOCKUP_CONTENT_TYPE_CHANNEL/.test(src['Services.swift']) && /LOCKUP_CONTENT_TYPE_VIDEO/.test(src['Services.swift']), 'search: Services.swift also reads the lockupViewModel shape (video and channel cards)');
 }
 // 2. channel RSS
 {
@@ -126,7 +134,12 @@ for (const k of new Set([...swift.matchAll(/Signals\.send\("(\w+)"/g)].map(m => 
 }
 // 3. channel page (3 MB): picture, name, subscriber count; related + search lists carry the channel picture
 {
-  const h = await (await fetch('https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+  let h = '';
+  for (let t = 0; t < 3; t++) { // YouTube sometimes answers this page without the video count: ask again (up to 3 times) before calling it a miss
+    h = await (await fetch('https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();
+    if (/"content":"동영상 [0-9][0-9.,]*[천만억]?개"/.test(h) && /"banner":\{"imageBannerViewModel"/.test(h)) break;
+    await new Promise(r => setTimeout(r, 2500));
+  }
   ok(/<meta property="og:image" content="https:\/\/yt3\.googleusercontent\.com\/[^"]+=s900-/.test(h) && /<meta property="og:title" content="[^"]+"/.test(h) && /구독자 [0-9][0-9.,]*[천만억]?명/.test(h), 'channel page: og:image (=s900-), og:title and "구독자 …명" found (ChannelPage.parse)');
   ok(/"banner":\{"imageBannerViewModel":\{"image":\{"sources":\[\{"url":"https:[^"]+"/.test(h) && /"canonicalBaseUrl":"\/@[A-Za-z0-9_.\-]+"/.test(h) && /"content":"동영상 [0-9][0-9.,]*[천만억]?개"/.test(h), 'channel page: banner, @handle and "동영상 …개" found (ChannelPage.parse, channel screen header)');
   const w = await (await fetch('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { 'user-agent': UA, 'accept-language': 'ko-KR' } })).text();

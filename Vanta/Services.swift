@@ -40,6 +40,38 @@ enum SearchService {
         return try? JSONSerialization.jsonObject(with: Data(html[a.upperBound..<b.lowerBound].utf8))
     }
 
+    /// A results card in YouTube's other page shape (lockupViewModel): video and channel cards; playlists and the rest are skipped.
+    private static func lockupItem(_ l: [String: Any]) -> SearchItem? {
+        func dig(_ o: Any?, _ keys: String...) -> Any? { keys.reduce(o) { ($0 as? [String: Any])?[$1] } }
+        guard let id = l["contentId"] as? String else { return nil }
+        let meta = dig(l, "metadata", "lockupMetadataViewModel")
+        guard let title = dig(meta, "title", "content") as? String else { return nil }
+        switch l["contentType"] as? String {
+        case "LOCKUP_CONTENT_TYPE_VIDEO":
+            guard isVideoID(id) else { return nil }
+            let rows = (dig(meta, "metadata", "contentMetadataViewModel", "metadataRows") as? [[String: Any]] ?? []).map { $0["metadataParts"] as? [[String: Any]] ?? [] }
+            let byline = rows.first ?? []  // channel name, views, how long ago
+            // the channel id sits on the avatar when the card has one, else on the channel name in the first row
+            var channel = dig(meta, "image", "decoratedAvatarViewModel", "rendererContext", "commandContext", "onTap", "innertubeCommand", "browseEndpoint", "browseId") as? String
+            if channel == nil, let run = (byline.first.flatMap { dig($0, "text", "commandRuns") } as? [[String: Any]])?.first { channel = dig(run, "onTap", "innertubeCommand", "browseEndpoint", "browseId") as? String }
+            let pic = (dig(meta, "image", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image", "sources") as? [[String: Any]])?.last?["url"] as? String
+            let badges = (dig(l, "contentImage", "thumbnailViewModel", "overlays") as? [[String: Any]] ?? [])
+                .flatMap { dig($0, "thumbnailBottomOverlayViewModel", "badges") as? [[String: Any]] ?? [] }
+            let time = badges.compactMap { dig($0, "thumbnailBadgeViewModel", "text") as? String }.first { $0.contains(":") }
+            var views: String?, ago: String?
+            if byline.count > 1 { views = byline[1]["accessibilityLabel"] as? String; if views == nil { views = dig(byline[1], "text", "content") as? String } }
+            if byline.count > 2 { ago = dig(byline[2], "text", "content") as? String }
+            return .video(Video(id: id, title: title, channelName: byline.first.flatMap { dig($0, "text", "content") as? String } ?? "", channelID: channel,
+                                duration: time, views: views, published: ago, avatar: pic.flatMap(URL.init(string:))))
+        case "LOCKUP_CONTENT_TYPE_CHANNEL":
+            guard id.hasPrefix("UC") else { return nil }
+            var av = (dig(l, "contentImage", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image", "sources") as? [[String: Any]])?.last?["url"] as? String
+            if av?.hasPrefix("//") == true { av = "https:" + av! }
+            return .channel(Channel(id: id, name: title, avatar: av.flatMap(URL.init(string:))))
+        default: return nil
+        }
+    }
+
     /// Walks the page JSON once, in order, and keeps video and channel cards.
     static func items(in root: Any) -> [SearchItem] {
         var out: [SearchItem] = [], seen = Set<String>()
@@ -50,13 +82,15 @@ enum SearchService {
         }
         func walk(_ o: Any) {
             if let d = o as? [String: Any] {
-                for (k, v) in d.sorted(by: { $0.key < $1.key }) where k != "videoRenderer" && k != "channelRenderer" { walk(v) } // order below
+                for (k, v) in d.sorted(by: { $0.key < $1.key }) where k != "videoRenderer" && k != "channelRenderer" && k != "lockupViewModel" { walk(v) } // order below
                 if let r = d["videoRenderer"] as? [String: Any], let id = r["videoId"] as? String, isVideoID(id), seen.insert(id).inserted {
                     let owner = ((r["ownerText"] as? [String: Any])?["runs"] as? [[String: Any]])?.first
                     let cid = ((owner?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String
                     let pic = ((((r["channelThumbnailSupportedRenderers"] as? [String: Any])?["channelThumbnailWithLinkRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
                     out.append(.video(Video(id: id, title: text(r["title"]) ?? "", channelName: text(r["ownerText"]) ?? "", channelID: cid,
                                             duration: text(r["lengthText"]), views: text(r["viewCountText"]), published: text(r["publishedTimeText"]), avatar: pic.flatMap(URL.init(string:)))))
+                } else if let l = d["lockupViewModel"] as? [String: Any], let cid = l["contentId"] as? String, let item = lockupItem(l), seen.insert(cid).inserted { // the same page in its other shape (YouTube serves either, by experiment)
+                    out.append(item)
                 } else if let r = d["channelRenderer"] as? [String: Any], let id = r["channelId"] as? String, seen.insert(id).inserted {
                     var av = ((r["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
                     if av?.hasPrefix("//") == true { av = "https:" + av! }

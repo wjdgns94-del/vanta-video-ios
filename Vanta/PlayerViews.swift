@@ -13,7 +13,16 @@ struct PlayerLayer: View {
     @State private var dragX: CGFloat = 0   // Shorts: sideways drag (the whole screen follows the finger, then the player closes)
     @State private var shortAxis = 0        // Shorts: which way this drag was decided to go, so up/down and sideways are never mixed: 0 undecided, 1 vertical, 2 sideways
     @ObservedObject private var chCache = ChannelInfoCache.shared
-    @State private var flash: Double?
+    @State private var skipFx: SkipFx?           // double-tap skip: which side, how many seconds in a row
+    @State private var heartAt: CGPoint?         // Shorts: where the double-tap heart pops up
+    @State private var heartOn = false
+    @State private var likeTick = 0
+    @State private var tapIcon: String?          // Shorts: the play / pause mark that flashes after a tap
+    @State private var fillZoom = false          // pinch out: the picture fills the screen (the bars are cropped), pinch in: back
+    @State private var boosting = false          // touch and hold = 2x while the finger stays down
+    @State private var preRate: Double = 1
+    @State private var rise = false              // a first video rises out of the mini bar position instead of appearing
+    @GestureState private var holding = false
     @State private var settingsOpen = false
     @State private var shortComments = false
     @State private var padFull = false // iPad cannot be rotated by the app: full screen is a layout change there
@@ -23,66 +32,65 @@ struct PlayerLayer: View {
         GeometryReader { o in
             let safe = o.safeAreaInsets
             let W = o.size.width + safe.leading + safe.trailing, H = o.size.height + safe.top + safe.bottom
-            let full = player.expanded
-            let short = full && player.current?.short == true // Shorts fill the screen top to bottom, swipe up = next
+            let first = player.current?.short == true
+            let full = player.expanded && (rise || first) // Shorts open at once; other videos rise from the mini bar
+            let short = full && first // Shorts fill the screen top to bottom, swipe up = next
             let bgOpacity: Double = short ? max(0, 1 - Double(abs(dragX) / max(W, 1))) : 1 // the page behind shows while a Short slides sideways
             let landscape = (W > H && W < 1000) || (full && padFull) // iPad keeps the portrait-style page at any rotation unless asked for full screen
-            let vw: CGFloat = full ? W : 104
             let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
             let fullH: CGFloat = landscape || short ? H : portraitH
-            let vh: CGFloat = full ? fullH : 58.5
-            let vx: CGFloat = full ? 0 : safe.leading
             let fullY: CGFloat = landscape || short ? 0 : safe.top
             let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 // sits right on the real tab bar like YouTube's mini player (or on the home bar when there is none, e.g. iPad's side rail)
-            let vy: CGFloat = full ? fullY : miniY
+            let travel: CGFloat = max(1, miniY - fullY) // how far the video moves between the open page and the mini bar
+            // 1 = open, 0 = mini bar; in between while a finger pulls the page down (or the mini bar up): the video, the page and the mini bar all follow it
+            let t: CGFloat = Self.openness(full: full, short: short, drag: drag, travel: travel)
+            let vw: CGFloat = mix(104, W, t)
+            let vh: CGFloat = mix(58.5, fullH, t)
+            let vx: CGFloat = mix(safe.leading, 0, t)
+            let vy: CGFloat = mix(miniY, fullY, t)
+            let miniFade: Double = max(0, 1 - Double(t) * 2.5)
+            let opened = full || t > 0.001
             ZStack(alignment: .topLeading) {
-                if full {
-                    Color.black.opacity(bgOpacity).ignoresSafeArea()
+                if opened {
+                    Color.black.opacity(bgOpacity * Double(t)).ignoresSafeArea()
                     if !landscape && !short {
-                        details(bottom: safe.bottom).padding(.top, safe.top + portraitH)
+                        // the page under the video keeps its place and just rides down with the video's bottom edge, fading out
+                        details(bottom: safe.bottom).padding(.top, safe.top + portraitH).offset(y: vy + vh - (safe.top + portraitH)).opacity(Double(t))
                     }
                 }
                 if player.current != nil {
-                    if !full { // mini player: YouTube's flat bar behind video + title, a thin red progress line along its bottom edge
-                        Rectangle().fill(YT.sheet).frame(width: W, height: vh).offset(x: 0, y: vy).allowsHitTesting(false)
-                        MiniProgress(clock: player.clock).frame(width: W, height: 2).offset(x: 0, y: vy + vh - 2).allowsHitTesting(false)
+                    if t < 0.999 { // mini player: YouTube's flat bar behind video + title, a thin red progress line along its bottom edge
+                        Rectangle().fill(YT.sheet).frame(width: W, height: 58.5).offset(x: 0, y: miniY).opacity(miniFade).allowsHitTesting(false)
+                        MiniProgress(clock: player.clock).frame(width: W, height: 2).offset(x: 0, y: miniY + 56.5).opacity(miniFade).allowsHitTesting(false)
                     }
                     if short, drag != 0, let n = drag < 0 ? player.nextVideo : player.previousVideo { // the next (or previous) Short rides in under the finger
                         ShortThumb(video: n).frame(width: W, height: H).offset(x: dragX, y: (drag < 0 ? H : -H) + drag)
                     }
                     ZStack {
-                        VideoSurface(webView: player.activeView)
+                        VideoSurface(webView: player.activeView).scaleEffect(fillZoom && full ? Self.fillScale(vw, vh) : 1)
                         if short, player.isLoading, !player.isPlaying, player.path != .failed, let v = player.current { ShortThumb(video: v) } // same picture that slid in, until the video starts
                         #if DEBUG
                         if player.demoStill, let v = player.current { Thumb(video: v, hq: true).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
                         #endif
-                        if player.adActive { adCover(small: !full) }
-                        if player.path == .failed && !full { ZStack { Color.black; Image(systemName: "exclamationmark.triangle").foregroundStyle(.white.opacity(0.7)) } }
-                        if full { controls(landscape: landscape, short: short, safe: safe) }
+                        if player.adActive { adCover(small: t < 0.5) }
+                        if player.path == .failed && t < 0.5 { ZStack { Color.black; Image(systemName: "exclamationmark.triangle").foregroundStyle(.white.opacity(0.7)) } }
+                        if t > 0.999 { controls(landscape: landscape, short: short, safe: safe) }
+                        if let f = skipFx, full, !short { skipOverlay(f, vw: vw, vh: vh) }
+                        if boosting, full { boostPill(top: landscape ? max(safe.top, 12) : 0) }
+                        if short, let p = heartAt { Image(systemName: "heart.fill").font(.system(size: 76)).foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8).scaleEffect(heartOn ? 1 : 0.4).opacity(heartOn ? 1 : 0).position(p).allowsHitTesting(false) }
+                        if short, let icon = tapIcon { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white).frame(width: 76, height: 76).background(.black.opacity(0.45), in: Circle()).transition(.opacity).allowsHitTesting(false) }
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(Rectangle())
-                    .offset(x: vx + (short ? dragX : 0), y: vy + (full ? (short ? drag : max(0, drag)) : 0))
+                    .offset(x: vx + (short ? dragX : 0), y: vy + (short ? drag : 0))
                     // Global space: the view moves with the finger (offset), so a local translation would shrink while dragging and never pass the threshold.
-                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { v in
-                        if short { shortDrag(v.translation) } else if !landscape { drag = v.translation.height }
-                    }.onEnded { v in
-                        if short { endShortDrag(v, W: W, H: H); return }
-                        let dy = v.translation.height
-                        if dy > 90 { if landscape { rotate(toLandscape: false) } else { player.expanded = false } }
-                        else if dy < -90, !landscape { rotate(toLandscape: true) } // swipe up = full screen
-                        withAnimation(reduceMotion ? nil : .snappy) { drag = 0 }
-                    }, including: full ? .all : .none)
-                    .gesture(SpatialTapGesture(count: 2).onEnded { v in
-                        guard full, player.path != .failed else { return }
-                        let x = v.location.x / max(vw, 1)
-                        if x < 0.4 { skipFlash(-10) } else if x > 0.6 { skipFlash(10) } else { player.toggle() }
-                    })
-                    .onTapGesture { if full { toggleControls() } else { player.expanded = true } }
-                    .overlay(alignment: .center) {
-                        if let f = flash, full { Text(f > 0 ? "+10초" : "-10초").font(Pro.semibold.font(17)).foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44).glassSurface(Capsule()).transition(.opacity).allowsHitTesting(false) }
-                    }
-                    if !full { miniBar(x: vx + vw + 12, y: vy, h: vh, W: W) }
+                    .gesture(pull(full: full, short: short, landscape: landscape, W: W, H: H, travel: travel))
+                    .simultaneousGesture(holdGesture, including: full && !short ? .all : .none)
+                    .simultaneousGesture(MagnifyGesture().onEnded { v in pinched(v.magnification) }, including: full && !short ? .all : .none)
+                    .gesture(SpatialTapGesture(count: 2).onEnded { v in doubleTap(v.location, vw: vw, short: short) }, including: full ? .all : .none)
+                    .onTapGesture { singleTap(full: full, short: short) }
+                    .onChange(of: holding) { _, on in if on { startBoost() } else { stopBoost() } }
+                    if t < 0.999 { miniBar(x: safe.leading + 104 + 12, y: miniY, h: 58.5, W: W, pull: pull(full: full, short: short, landscape: landscape, W: W, H: H, travel: travel)).opacity(miniFade).allowsHitTesting(t < 0.2) }
                 }
             }
             .frame(width: W, height: H, alignment: .topLeading)
@@ -102,8 +110,13 @@ struct PlayerLayer: View {
         }
         #endif
         .onChange(of: player.isPlaying) { _, _ in kick() }
-        .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; kick() } // a video picked inside the channel sheet must not stay hidden behind it
-        .onChange(of: player.expanded) { _, on in if !on { padFull = false } }
+        .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it
+        .onChange(of: player.current == nil) { _, gone in // the first video rises from the mini bar position (YouTube's open animation); closing resets it
+            if gone { rise = false; fillZoom = false; stopBoost() }
+            else if !rise { withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { rise = true } }
+        }
+        .onChange(of: player.expanded) { _, on in if !on { padFull = false; fillZoom = false; stopBoost() } }
+        .onAppear { rise = player.current != nil }
         .statusBarHidden(player.expanded && player.current != nil && (padFull || (UIDevice.current.userInterfaceIdiom == .phone && UIScreen.main.bounds.width > UIScreen.main.bounds.height)))
     }
 
@@ -163,10 +176,136 @@ struct PlayerLayer: View {
         }
     }
 
-    private func skipFlash(_ by: Double) {
-        player.skip(by)
-        withAnimation(.easeOut(duration: 0.15)) { flash = by }
-        Task { try? await Task.sleep(nanoseconds: 700_000_000); withAnimation(.easeOut(duration: 0.2)) { flash = nil } }
+    // MARK: gestures (the ones YouTube's iPhone app has on the player)
+    /// 1 = the page is open, 0 = the mini bar; in between while a finger pulls.
+    private static func openness(full: Bool, short: Bool, drag: CGFloat, travel: CGFloat) -> CGFloat {
+        if short { return 1 }
+        if full { return 1 - min(1, max(0, drag / travel)) }
+        return min(1, max(0, -drag / travel))
+    }
+
+    /// Pinch out: how much the picture must grow so no black bar is left (a 16:9 picture inside the box).
+    private static func fillScale(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
+        let cw: CGFloat = min(w, h * 16 / 9)
+        let ch: CGFloat = cw * 9 / 16
+        return max(1, max(w / max(cw, 1), h / max(ch, 1)))
+    }
+
+    /// Drag on the video (or on the mini bar). Open page: pull down = the video shrinks into the mini bar, following the finger; up = full screen. Mini bar: pull up = it opens, following the finger.
+    private func pull(full: Bool, short: Bool, landscape: Bool, W: CGFloat, H: CGFloat, travel: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { v in
+                if holding { return } // holding for 2x is not a pull
+                if short { shortDrag(v.translation) } else if !landscape { drag = v.translation.height }
+            }
+            .onEnded { v in
+                if short { endShortDrag(v, W: W, H: H); return }
+                endPull(v, full: full, landscape: landscape, travel: travel)
+            }
+    }
+
+    private func endPull(_ v: DragGesture.Value, full: Bool, landscape: Bool, travel: CGFloat) {
+        let dy = v.translation.height, fly = v.predictedEndTranslation.height
+        let spring: Animation? = reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86)
+        let back: Animation? = reduceMotion ? nil : .snappy
+        if full {
+            if landscape { if dy > 90 { rotate(toLandscape: false) }; withAnimation(back) { drag = 0 }; return }
+            if dy > min(travel * 0.25, 160) || (dy > 40 && fly > 420) { withAnimation(spring) { player.expanded = false; drag = 0 } } // let go past a quarter of the way, or flick: it settles into the mini bar
+            else {
+                if dy < -90 { rotate(toLandscape: true) } // swipe up = full screen
+                withAnimation(back) { drag = 0 }
+            }
+        } else {
+            if -dy > min(travel * 0.2, 140) || (-dy > 30 && -fly > 350) { withAnimation(spring) { player.expanded = true; drag = 0 } }
+            else { withAnimation(back) { drag = 0 } }
+        }
+    }
+
+    /// Touch and hold = 2x while the finger stays down (YouTube's temporary speed-up). The state resets by itself if the touch is cancelled.
+    private var holdGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+            .updating($holding) { value, state, _ in
+                if case .second(let done, _) = value, done { state = true }
+            }
+    }
+    private func startBoost() {
+        guard !boosting, player.isPlaying, player.path != .failed, player.current?.short != true else { return }
+        boosting = true; preRate = player.rate; player.setRate(2)
+    }
+    private func stopBoost() {
+        guard boosting else { return }
+        boosting = false; player.setRate(preRate)
+    }
+
+    /// Pinch out = fill the screen (cuts the bars, and a little of the picture); pinch in = back to the whole picture.
+    private func pinched(_ m: CGFloat) {
+        if m > 1.1, !fillZoom { withAnimation(reduceMotion ? nil : .snappy) { fillZoom = true } }
+        else if m < 0.9, fillZoom { withAnimation(reduceMotion ? nil : .snappy) { fillZoom = false } }
+    }
+
+    private func singleTap(full: Bool, short: Bool) {
+        guard full else { player.expanded = true; return }
+        if short { toggleWithMark(); return }
+        if let f = skipFx, Date().timeIntervalSince(f.stamp) < 0.9 { skipTap(f.side); return } // after a double tap, single taps keep skipping the same way (YouTube)
+        toggleControls()
+    }
+
+    private func doubleTap(_ p: CGPoint, vw: CGFloat, short: Bool) {
+        guard player.path != .failed else { return }
+        if short { likeByDoubleTap(p); return } // a Short: double tap = like
+        let x = p.x / max(vw, 1)
+        if x < 0.4 { skipTap(-1) } else if x > 0.6 { skipTap(1) } else { player.toggle() }
+    }
+
+    /// side -1 = back, +1 = forward; taps in a row add up (10, 20, 30 seconds).
+    private func skipTap(_ side: Int) {
+        let now = Date()
+        var total = 10
+        if let f = skipFx, f.side == side, now.timeIntervalSince(f.stamp) < 1.0 { total = f.total + 10 }
+        player.skip(Double(side * 10))
+        withAnimation(.easeOut(duration: 0.12)) { skipFx = SkipFx(side: side, total: total, stamp: now) }
+        Task { try? await Task.sleep(nanoseconds: 800_000_000); if skipFx?.stamp == now { withAnimation(.easeOut(duration: 0.2)) { skipFx = nil } } }
+    }
+
+    private func likeByDoubleTap(_ p: CGPoint) {
+        if let v = player.current, !lib.isLiked(v) { lib.toggleLiked(v) } // never un-likes: YouTube's double tap only adds
+        heartAt = p; heartOn = false; likeTick += 1
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5)) { heartOn = true }
+        let tick = likeTick
+        Task { try? await Task.sleep(nanoseconds: 650_000_000); if likeTick == tick { withAnimation(.easeOut(duration: 0.2)) { heartOn = false } } }
+    }
+
+    /// A Short: tap = pause / play, with the mark flashing in the middle.
+    private func toggleWithMark() {
+        let mark = player.isPlaying ? "pause.fill" : "play.fill"
+        player.toggle()
+        withAnimation(.easeOut(duration: 0.12)) { tapIcon = mark }
+        Task { try? await Task.sleep(nanoseconds: 600_000_000); withAnimation(.easeOut(duration: 0.25)) { tapIcon = nil } }
+    }
+
+    private func skipOverlay(_ f: SkipFx, vw: CGFloat, vh: CGFloat) -> some View {
+        let dx: CGFloat = f.side < 0 ? -1 : 1
+        return ZStack {
+            Ellipse().fill(Color.white.opacity(0.16)).frame(width: vw * 0.62, height: vh * 1.5).offset(x: dx * vw * 0.42)
+            VStack(spacing: 2) {
+                Image(systemName: f.side < 0 ? "backward.fill" : "forward.fill").font(.system(size: 20))
+                Text("\(f.total)초").font(Pro.semibold.font(14))
+            }
+            .foregroundStyle(.white).offset(x: dx * vw * 0.28)
+        }
+        .frame(width: vw, height: vh).allowsHitTesting(false).transition(.opacity)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: f.stamp)
+    }
+
+    private func boostPill(top: CGFloat) -> some View {
+        VStack {
+            Label("2배속으로 재생 중", systemImage: "forward.fill").font(Pro.semibold.font(13)).foregroundStyle(.white)
+                .padding(.horizontal, 12).frame(minHeight: 32).background(.black.opacity(0.6), in: Capsule()).padding(.top, 12 + top)
+            Spacer()
+        }
+        .allowsHitTesting(false).transition(.opacity)
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: boosting)
     }
 
     /// Full screen = turn the app to landscape (the layout already goes full bleed there); back = portrait.
@@ -208,7 +347,8 @@ struct PlayerLayer: View {
                         }
                         .padding(.horizontal, 12).padding(.top, 8 + safeTop)
                         Spacer()
-                        HStack(spacing: 34) {
+                        HStack(spacing: 18) {
+                            roundButton("backward.end.fill", size: 18, label: "이전") { player.previous() }
                             roundButton("gobackward.10", size: 22, label: "10초 뒤로") { player.skip(-10) }
                             Button { player.toggle() } label: {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundStyle(.white)
@@ -216,6 +356,7 @@ struct PlayerLayer: View {
                             }
                             .buttonStyle(PressStyle()).accessibilityLabel(player.isPlaying ? "일시정지" : "재생")
                             roundButton("goforward.10", size: 22, label: "10초 앞으로") { player.skip(10) }
+                            roundButton("forward.end.fill", size: 18, label: "다음 영상") { player.next() }.opacity(player.hasNext ? 1 : 0.35).disabled(!player.hasNext)
                         }
                         Spacer()
                         Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom)
@@ -253,7 +394,7 @@ struct PlayerLayer: View {
         .buttonStyle(PressStyle()).accessibilityLabel(label)
     }
 
-    private func miniBar(x: CGFloat, y: CGFloat, h: CGFloat, W: CGFloat) -> some View {
+    private func miniBar<G: Gesture>(x: CGFloat, y: CGFloat, h: CGFloat, W: CGFloat, pull: G) -> some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.current?.title ?? "").font(Pro.semibold.font(14)).lineLimit(1)
@@ -269,6 +410,7 @@ struct PlayerLayer: View {
         .padding(.trailing, 6)
         .frame(width: W - x - 12, height: h, alignment: .leading)
         .contentShape(Rectangle())
+        .gesture(pull)
         .onTapGesture { player.expanded = true }
         .offset(x: x, y: y)
     }
@@ -431,6 +573,9 @@ struct Scrubber: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.28))
                     Capsule().fill(Brand.red).frame(width: g.size.width * min(1, max(0, pos / dur)))
+                    // YouTube's red knob rides the end of the bar and grows while it is held
+                    Circle().fill(Brand.red).frame(width: dragging == nil ? 12 : 18, height: dragging == nil ? 12 : 18)
+                        .offset(x: g.size.width * min(1, max(0, pos / dur)) - (dragging == nil ? 6 : 9))
                 }
                 .frame(height: dragging == nil ? 4 : 8).frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -453,3 +598,13 @@ struct Scrubber: View {
         .accessibilityAdjustableAction { d in player.skip(d == .increment ? 10 : -10) }
     }
 }
+
+/// Double-tap skip bookkeeping: which side, how many seconds in a row, when.
+struct SkipFx: Equatable {
+    var side: Int
+    var total: Int
+    var stamp: Date
+}
+
+/// Linear blend: t = 0 gives a, t = 1 gives b.
+private func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
