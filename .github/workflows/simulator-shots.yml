@@ -15,7 +15,7 @@ jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' && !github.event.repository.fork
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
@@ -96,23 +96,27 @@ jobs:
           retention-days: 7
       - name: Capture screens
         if: inputs.set != 'motion'
+        timeout-minutes: 55
         run: |
           mkdir -p shots
           APP=app.vantaplayer.client
+          # one stuck simulator call must not eat the whole job: every simctl call gets a time limit (perl alarm survives exec; macOS has no timeout)
+          lim() { s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@" || echo "::warning::timed out or failed after ${s}s: $*"; }
           shoot() { # $1 = device name pattern, $2 = file prefix, $3 = "ipad" for the wide-screen set
             P=$2
             UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
             [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
-            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            lim 60 xcrun simctl boot "$UDID"; lim 240 xcrun simctl bootstatus "$UDID" -b
             # iPad ignores rotation requests from apps that allow split-screen: for this capture-only build, mark it full-screen so landscape can be shot.
             [ "$3" = "ipad" ] && plutil -replace UIRequiresFullScreen -bool true build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist
-            xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+            lim 120 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
             snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
               n=$1; w=$2; shift 2
-              xcrun simctl terminate "$UDID" $APP || true
-              xcrun simctl launch "$UDID" $APP "$@"
+              echo "$(date +%T) $P $n"
+              lim 30 xcrun simctl terminate "$UDID" $APP || true
+              lim 60 xcrun simctl launch "$UDID" $APP "$@"
               sleep "$w"
-              xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
+              lim 60 xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
               # iPhone shots of a rotated screen come out sideways (portrait pixels): turn those upright. iPad shots are already wide.
               case "$n" in *landscape*) [ "$(sips -g pixelHeight "shots/${P}_${n}.png" | awk '/pixelHeight/{print $2}')" -gt "$(sips -g pixelWidth "shots/${P}_${n}.png" | awk '/pixelWidth/{print $2}')" ] && sips -r 270 "shots/${P}_${n}.png" >/dev/null || true;; esac
             }
@@ -149,31 +153,35 @@ jobs:
             cp "$DOC/signals.jsonl" "shots/${P}_play_embed_signals.jsonl" || echo "no signals file: no failure was recorded" > "shots/${P}_play_embed_signals.jsonl"
             # landscape last: the simulator keeps the rotation, so every shot after it would come out sideways
             snap player_landscape 30 -vanta.tab 0 -vanta.demo 2 -vanta.landscape 1
-            xcrun simctl terminate "$UDID" $APP || true
-            xcrun simctl shutdown "$UDID" || true
+            lim 30 xcrun simctl terminate "$UDID" $APP || true
+            lim 60 xcrun simctl shutdown "$UDID" || true
           }
           shoot "iPhone 1[5-9]" iphone || shoot "iPhone" iphone
           shoot "iPad Pro 1[0-9]-inch" ipad ipad || shoot "iPad" ipad ipad
       - name: Capture motion set (gesture states, main tabs, slow-runner waits)
         if: inputs.set == 'motion'
+        timeout-minutes: 55
         run: |
           mkdir -p shots
           APP=app.vantaplayer.client
+          # one stuck simulator call must not eat the whole job: every simctl call gets a time limit (perl alarm survives exec; macOS has no timeout)
+          lim() { s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@" || echo "::warning::timed out or failed after ${s}s: $*"; }
           shoot() { # $1 = device name pattern, $2 = file prefix
             P=$2
             UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
             [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
-            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
-            xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+            lim 60 xcrun simctl boot "$UDID"; lim 240 xcrun simctl bootstatus "$UDID" -b
+            lim 120 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
             snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
               n=$1; w=$2; shift 2
-              xcrun simctl terminate "$UDID" $APP || true
-              xcrun simctl launch "$UDID" $APP "$@"
+              echo "$(date +%T) $P $n"
+              lim 30 xcrun simctl terminate "$UDID" $APP || true
+              lim 60 xcrun simctl launch "$UDID" $APP "$@"
               sleep "$w"
-              xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
+              lim 60 xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
             }
             # the first launch on a fresh simulator is slow: warm it up first, then keep waits long
-            xcrun simctl launch "$UDID" $APP -vanta.tab 0 || true; sleep 40
+            lim 60 xcrun simctl launch "$UDID" $APP -vanta.tab 0 || true; sleep 40
             snap home 40 -vanta.tab 0 -vanta.demo 1
             snap search 75 -vanta.tab 1 -vanta.demo 1 -vanta.query "아이유"
             snap skeleton 25 -vanta.tab 0 -vanta.demo 1 -vanta.skeleton 1
@@ -189,8 +197,8 @@ jobs:
             snap fx_pull_to_mini 35 -vanta.tab 0 -vanta.demo 2 -vanta.fx 3
             snap fx_mini_pull_up 35 -vanta.tab 0 -vanta.demo 6 -vanta.fx 6
             snap fx_short_heart 60 -vanta.tab 0 -vanta.demo 7 -vanta.fx 4
-            xcrun simctl terminate "$UDID" $APP || true
-            xcrun simctl shutdown "$UDID" || true
+            lim 30 xcrun simctl terminate "$UDID" $APP || true
+            lim 60 xcrun simctl shutdown "$UDID" || true
           }
           shoot "iPhone 1[5-9]" iphone || shoot "iPhone" iphone
           shoot "iPad Pro 1[0-9]-inch" ipad || shoot "iPad" ipad
