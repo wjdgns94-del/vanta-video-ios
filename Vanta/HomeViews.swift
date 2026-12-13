@@ -112,6 +112,7 @@ struct HomeView: View {
     @State private var topic = 0                       // 0 = 전체 (the recommendations); the others search that word
     @State private var topicVideos: [Int: [Video]] = [:]
     @State private var topicLoading = false
+    @State private var homeLoaded = false          // false until the first feed + recommendation round has finished: show loading cards, not "no recommendations"
     private static let topics = ["전체", "음악", "게임", "라이브", "뉴스", "요리", "스포츠", "영화", "애니메이션"]
 
     private var isWelcome: Bool { lib.subs.isEmpty && lib.history.isEmpty && lib.saved.isEmpty && lib.remote.isEmpty }
@@ -132,7 +133,8 @@ struct HomeView: View {
                 #if DEBUG
                 .task { // simulator captures: -vanta.scrollShelf 1 scrolls the Shorts row into view once it has loaded
                     guard UserDefaults.standard.bool(forKey: "vanta.scrollShelf") else { return }
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    for _ in 0..<120 { if !lib.shorts.isEmpty { break }; try? await Task.sleep(nanoseconds: 500_000_000) } // wait for the Shorts, however slow the runner is
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
                     withAnimation { proxy.scrollTo("shelf", anchor: .center) }
                 }
                 #endif
@@ -152,6 +154,7 @@ struct HomeView: View {
                 if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
                 if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
                 if lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } // feeds the Shorts row in the middle of the list
+                homeLoaded = true
             }
             .task(id: topic) { if topic > 0, topicVideos[topic] == nil { await loadTopic() } }
         }
@@ -202,7 +205,7 @@ struct HomeView: View {
             if topic == 0, !lib.shorts.isEmpty { ShortsShelf(shorts: lib.shorts).id("shelf") }
             if list.count > 4 { CardGrid { ForEach(list.dropFirst(4)) { VideoCard(video: $0, list: list) } } }
         }
-        else if topic == 0 ? lib.recommending : topicLoading { SkeletonFeed() }
+        else if topic == 0 ? (lib.recommending || lib.refreshing || !homeLoaded) : topicLoading { SkeletonFeed() }
         else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
         else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
     }

@@ -77,8 +77,8 @@ struct PlayerLayer: View {
                         if t > 0.999 { controls(landscape: landscape, short: short, safe: safe) }
                         if let f = skipFx, full, !short { skipOverlay(f, vw: vw, vh: vh) }
                         if boosting, full { boostPill(top: landscape ? max(safe.top, 12) : 0) }
-                        if short, let p = heartAt { Image(systemName: "heart.fill").font(.system(size: 76)).foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8).scaleEffect(heartOn ? 1 : 0.4).opacity(heartOn ? 1 : 0).position(p).allowsHitTesting(false) }
-                        if short, let icon = tapIcon { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white).frame(width: 76, height: 76).background(.black.opacity(0.45), in: Circle()).transition(.opacity).allowsHitTesting(false) }
+                        if short, player.path != .failed, let p = heartAt { Image(systemName: "heart.fill").font(.system(size: 76)).foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8).scaleEffect(heartOn ? 1 : 0.4).opacity(heartOn ? 1 : 0).position(p).allowsHitTesting(false) }
+                        if short, player.path != .failed, let icon = tapIcon { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white).frame(width: 76, height: 76).background(.black.opacity(0.45), in: Circle()).transition(.opacity).allowsHitTesting(false) }
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(Rectangle())
@@ -292,6 +292,7 @@ struct PlayerLayer: View {
 
     /// A Short: tap = pause / play, with the mark flashing in the middle.
     private func toggleWithMark() {
+        guard player.path != .failed else { player.toggle(); return } // the retry still works, but no mark over the error text
         let mark = player.isPlaying ? "pause.fill" : "play.fill"
         player.toggle()
         withAnimation(.easeOut(duration: 0.12)) { tapIcon = mark }

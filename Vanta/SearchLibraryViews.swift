@@ -164,7 +164,7 @@ struct LibraryView: View {
                     }
                     shelf("재생목록", all: nil) {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: 12) { // not lazy: a lazy row sized itself to the 90 pt "new playlist" tile and cut the names off
                                 Button { newName = ""; naming = true } label: {
                                     VStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 22)); Text("새 재생목록").font(Pro.medium.font(12)) }
                                         .foregroundStyle(YT.primary).frame(width: 160, height: 90).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))

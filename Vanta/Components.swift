@@ -8,7 +8,7 @@ struct Thumb: View {
         AsyncImage(url: hq ? video.thumbHQ : video.thumbMQ, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
             switch phase {
             case .success(let img): img.resizable().scaledToFill()
-            case .failure: if hq { Thumb(video: video) } else { Rectangle().fill(Color(white: 0.14)) }
+            case .failure: if hq { Thumb(video: video) } else { Rectangle().fill(Color(white: 0.14)).overlay { Image(systemName: "play.rectangle").font(.system(size: 22, weight: .light)).foregroundStyle(.white.opacity(0.35)) } }
             default: Rectangle().fill(Color(white: 0.14))
             }
         }
