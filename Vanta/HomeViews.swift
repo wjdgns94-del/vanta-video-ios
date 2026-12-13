@@ -144,6 +144,7 @@ struct HomeView: View {
             .task(id: lib.history.first?.id) { // also runs after the first video, so the list appears without a pull
                 if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() }
                 if lib.recommended.isEmpty || (lib.lastRecommend.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshRecommended() }
+                if lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } // feeds the Shorts row in the middle of the list
             }
             .task(id: topic) { if topic > 0, topicVideos[topic] == nil { await loadTopic() } }
         }
@@ -189,7 +190,11 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         let list = topic == 0 ? lib.recommended : (topicVideos[topic] ?? [])
         if forceSkeleton { SkeletonFeed() }
-        else if !list.isEmpty { CardGrid { ForEach(list) { VideoCard(video: $0, list: list) } }.padding(.top, 4) }
+        else if !list.isEmpty { // YouTube's home: a few videos, then a Shorts row in the middle, then the rest
+            CardGrid { ForEach(list.prefix(4)) { VideoCard(video: $0, list: list) } }.padding(.top, 4)
+            if topic == 0, !lib.shorts.isEmpty { ShortsShelf(shorts: lib.shorts) }
+            if list.count > 4 { CardGrid { ForEach(list.dropFirst(4)) { VideoCard(video: $0, list: list) } } }
+        }
         else if topic == 0 ? lib.recommending : topicLoading { SkeletonFeed() }
         else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
         else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
@@ -218,6 +223,7 @@ struct HomeView: View {
 struct ShortsTab: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @AppStorage("vanta.tab") private var tab = 0
     @State private var search = false
     @State private var opened = false // opened by itself once per visit to the tab
     var body: some View {
@@ -236,13 +242,16 @@ struct ShortsTab: View {
             .task { if lib.shorts.isEmpty || (lib.lastShorts.map({ Date().timeIntervalSince($0) > 600 }) ?? true) { await lib.refreshShorts() } }
             .onAppear { opened = false; openFirst() }
             .onChange(of: lib.shorts) { _, _ in openFirst() }
+            .onReceive(NotificationCenter.default.publisher(for: .vantaReselect)) { n in // the Shorts tab tapped again after closing the feed: open it again
+                if (n.object as? Int) == 3 { opened = false; openFirst() }
+            }
         }
     }
     private func openFirst() {
         #if DEBUG
         if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { return } // simulator captures take their own pictures of this tab
         #endif
-        guard !opened, let first = lib.shorts.first, !(player.expanded && player.current?.short == true) else { return }
+        guard tab == 3, !opened, let first = lib.shorts.first, !(player.expanded && player.current?.short == true) else { return }
         opened = true
         player.play(first, in: lib.shorts); player.expanded = true
     }
@@ -298,6 +307,20 @@ struct SubscriptionsTab: View {
             .navigationDestination(for: Channel.self) { ChannelView(channel: $0) }
             .task { if lib.lastRefresh.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await lib.refreshFeed() } }
         }
+    }
+}
+
+/// A row of Short cards under a "Shorts" heading (the channel page and the middle of the home list); a tap opens the full-screen feed on that list.
+struct ShortsShelf: View {
+    let shorts: [Video]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Shorts").font(Pro.semibold.font(18)).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) { ForEach(shorts.prefix(12)) { ShortCard(video: $0, list: shorts).frame(width: 130) } }.padding(.horizontal, 16)
+            }
+        }
+        .padding(.vertical, 12)
     }
 }
 
@@ -406,22 +429,12 @@ struct ChannelView: View {
                 if videos.isEmpty { EmptyState(symbol: "film", title: "영상이 없어요", detail: "이 채널은 최근 올린 영상이 없어요.") }
                 else if tab == 0 { // 홈: the newest videos, then a Shorts shelf, then the rest
                     CardGrid { ForEach(videos.prefix(3)) { VideoCard(video: $0, list: videos) } }.padding(.top, 8)
-                    if !shorts.isEmpty { shortsShelf }
+                    if !shorts.isEmpty { ShortsShelf(shorts: shorts) }
                     if videos.count > 3 { CardGrid { ForEach(videos.dropFirst(3)) { VideoCard(video: $0, list: videos) } } }
                 }
                 else { CardGrid { ForEach(videos) { VideoCard(video: $0, list: videos) } }.padding(.top, 8) }
             }
         }
-    }
-
-    private var shortsShelf: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Shorts").font(Pro.semibold.font(18)).padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 8) { ForEach(shorts.prefix(12)) { ShortCard(video: $0, list: shorts).frame(width: 130) } }.padding(.horizontal, 16)
-            }
-        }
-        .padding(.vertical, 12)
     }
 
     @ViewBuilder private var shortsTab: some View {
