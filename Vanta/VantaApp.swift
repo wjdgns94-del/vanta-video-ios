@@ -40,8 +40,16 @@ enum ShortsIcon {
 struct RootView: View {
     @EnvironmentObject var player: PlayerStore
     @AppStorage("vanta.tab") private var tab = 0 // 0 home, 2 library (as before), 3 Shorts, 4 subscriptions; 1 = the old search tab: opens search; 5 = the + sheet (never stays selected)
-    @State private var showIntro = true // once per launch
+    @State private var showIntro = RootView.introAtLaunch // once per launch
     @State private var creating = false
+    /// Simulator captures that pass -vanta.tab skip the opening tile (a slow runner left it or a black frame on screen); -vanta.introHold still shows it.
+    private static var introAtLaunch: Bool {
+        #if DEBUG
+        return !ProcessInfo.processInfo.arguments.contains("-vanta.tab") || UserDefaults.standard.bool(forKey: "vanta.introHold")
+        #else
+        return true
+        #endif
+    }
     private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     private var shown: Int { tab == 1 ? 0 : tab }
 
@@ -85,15 +93,26 @@ struct RootView: View {
     private func reselect(_ value: Int) { if value == shown { NotificationCenter.default.post(name: .vantaReselect, object: value) } }
 
     private var tabs: some View {
-        TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { reselect($0); tab = $0 } })) {
-            HomeView().tabItem { Label("홈", systemImage: "house") }.tag(0)
-            ShortsTab().tabItem { Label { Text("Shorts") } icon: { ShortsIcon.image(filled: shown == 3) } }.tag(3)
-            Color.clear.tabItem { Label("만들기", systemImage: "plus.circle") }.tag(5)
-            SubscriptionsTab().tabItem { Label("구독", systemImage: "rectangle.stack.badge.play") }.tag(4)
-            LibraryView().tabItem { Label("나", systemImage: "person.crop.circle") }.tag(2)
+        Group {
+            if onPad { // the rail is the iPad's only tab bar: iPadOS 18's TabView would float a second one on top, so no TabView here
+                switch shown {
+                case 3: ShortsTab()
+                case 4: SubscriptionsTab()
+                case 2: LibraryView()
+                default: HomeView()
+                }
+            } else {
+                TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { reselect($0); tab = $0 } })) {
+                    HomeView().tabItem { Label("홈", systemImage: shown == 0 ? "house.fill" : "house") }.tag(0)
+                    ShortsTab().tabItem { Label { Text("Shorts") } icon: { ShortsIcon.image(filled: shown == 3) } }.tag(3)
+                    Color.clear.tabItem { Label("만들기", systemImage: "plus.circle") }.tag(5)
+                    SubscriptionsTab().tabItem { Label("구독", systemImage: shown == 4 ? "rectangle.stack.badge.play.fill" : "rectangle.stack.badge.play") }.tag(4)
+                    LibraryView().tabItem { Label("나", systemImage: shown == 2 ? "person.crop.circle.fill" : "person.crop.circle") }.tag(2)
+                }
+                .environment(\.symbolVariants, .none) // iOS fills every tab icon by itself; only the chosen tab is filled, by name above
+                .toolbarBackground(YT.bg, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
+            }
         }
-        .toolbarBackground(YT.bg, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
-        .toolbar(onPad ? .hidden : .automatic, for: .tabBar)
         .sheet(isPresented: $creating) { CreateSheet().environmentObject(player).environmentObject(player.library) }
     }
 
