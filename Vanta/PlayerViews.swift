@@ -108,6 +108,20 @@ struct PlayerLayer: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             settingsOpen = true
         }
+        .task(id: player.current?.id) { // simulator screenshots: -vanta.fx N freezes a gesture state for the picture: 1 double-tap skip, 2 hold 2x, 3 pull to mini half way, 4 Short double-tap heart + pause mark, 6 mini bar pulled up
+            let fx = UserDefaults.standard.integer(forKey: "vanta.fx")
+            guard fx > 0, player.current != nil else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            let b = UIScreen.main.bounds
+            switch fx {
+            case 1: skipFx = SkipFx(side: 1, total: 30, stamp: Date())
+            case 2: boosting = true
+            case 3: drag = 260
+            case 4: heartAt = CGPoint(x: b.width / 2, y: b.height * 0.45); heartOn = true; tapIcon = "pause.fill"
+            case 6: drag = -40
+            default: break
+            }
+        }
         #endif
         .onChange(of: player.isPlaying) { _, _ in kick() }
         .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it

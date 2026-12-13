@@ -178,9 +178,18 @@ struct HomeView: View {
         .padding(.vertical, 8).background(YT.bg)
     }
 
+    private var forceSkeleton: Bool { // simulator screenshots: -vanta.skeleton 1 keeps the loading cards on screen
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "vanta.skeleton")
+        #else
+        return false
+        #endif
+    }
+
     @ViewBuilder private var content: some View {
         let list = topic == 0 ? lib.recommended : (topicVideos[topic] ?? [])
-        if !list.isEmpty { CardGrid { ForEach(list) { VideoCard(video: $0, list: list) } }.padding(.top, 4) }
+        if forceSkeleton { SkeletonFeed() }
+        else if !list.isEmpty { CardGrid { ForEach(list) { VideoCard(video: $0, list: list) } }.padding(.top, 4) }
         else if topic == 0 ? lib.recommending : topicLoading { SkeletonFeed() }
         else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
         else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
