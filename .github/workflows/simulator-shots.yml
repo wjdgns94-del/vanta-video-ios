@@ -3,6 +3,10 @@ name: simulator-shots
 # Manual only, needs no secrets: compiles the app for the iOS Simulator and captures screens (light and dark).
 on:
   workflow_dispatch:
+    inputs:
+      set:
+        description: "full = every screen (long), motion = gesture states and the main tabs only (short)"
+        default: full
 
 permissions:
   contents: read
@@ -59,6 +63,7 @@ jobs:
             done
           } 2>&1 | tee shots/runner_probe.txt
       - name: Launch check (does the app stay up? keep its crash log)
+        if: inputs.set != 'motion'
         timeout-minutes: 20
         run: |
           mkdir -p shots
@@ -90,6 +95,7 @@ jobs:
             shots/*
           retention-days: 7
       - name: Capture screens
+        if: inputs.set != 'motion'
         run: |
           mkdir -p shots
           APP=app.vantaplayer.client
@@ -148,6 +154,44 @@ jobs:
           }
           shoot "iPhone 1[5-9]" iphone || shoot "iPhone" iphone
           shoot "iPad Pro 1[0-9]-inch" ipad ipad || shoot "iPad" ipad ipad
+      - name: Capture motion set (gesture states, main tabs, slow-runner waits)
+        if: inputs.set == 'motion'
+        run: |
+          mkdir -p shots
+          APP=app.vantaplayer.client
+          shoot() { # $1 = device name pattern, $2 = file prefix
+            P=$2
+            UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+            [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+            snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
+              n=$1; w=$2; shift 2
+              xcrun simctl terminate "$UDID" $APP || true
+              xcrun simctl launch "$UDID" $APP "$@"
+              sleep "$w"
+              xcrun simctl io "$UDID" screenshot "shots/${P}_${n}.png" || true
+            }
+            # the first launch on a fresh simulator is slow: warm it up first, then keep waits long
+            xcrun simctl launch "$UDID" $APP -vanta.tab 0 || true; sleep 40
+            snap home 40 -vanta.tab 0 -vanta.demo 1
+            snap search 40 -vanta.tab 1 -vanta.demo 1 -vanta.query "아이유"
+            snap skeleton 25 -vanta.tab 0 -vanta.demo 1 -vanta.skeleton 1
+            snap shorts_tab 40 -vanta.tab 3 -vanta.demo 1
+            snap subs_tab 35 -vanta.tab 4 -vanta.demo 1
+            snap library 25 -vanta.tab 2 -vanta.demo 1
+            snap mini 35 -vanta.tab 0 -vanta.demo 6
+            snap player 35 -vanta.tab 0 -vanta.demo 2
+            snap fx_skip 35 -vanta.tab 0 -vanta.demo 2 -vanta.fx 1
+            snap fx_hold2x 35 -vanta.tab 0 -vanta.demo 2 -vanta.fx 2
+            snap fx_pull_to_mini 35 -vanta.tab 0 -vanta.demo 2 -vanta.fx 3
+            snap fx_mini_pull_up 35 -vanta.tab 0 -vanta.demo 6 -vanta.fx 6
+            snap fx_short_heart 60 -vanta.tab 0 -vanta.demo 7 -vanta.fx 4
+            xcrun simctl terminate "$UDID" $APP || true
+            xcrun simctl shutdown "$UDID" || true
+          }
+          shoot "iPhone 1[5-9]" iphone || shoot "iPhone" iphone
+          shoot "iPad Pro 1[0-9]-inch" ipad || shoot "iPad" ipad
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
