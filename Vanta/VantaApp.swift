@@ -86,15 +86,16 @@ struct RootView: View {
                 if let s = player.library.shorts.first { player.play(s, in: player.library.shorts); player.expanded = true }
                 return
             }
-            guard let v = player.library.feed.first else { return }
+            let feed = player.library.feed.isEmpty ? [LibraryStore.demoVideo] : player.library.feed // channels unreadable: one fixed video, so the player screens are still taken
+            let v = feed[0]
             if mode == 5 { // real playback; -vanta.video <id> plays that video instead of the first one in the feed
                 let id = UserDefaults.standard.string(forKey: "vanta.video") ?? ""
                 let pick = isVideoID(id) ? Video(id: id, title: "재생 시험", channelName: "") : v
                 player.play(pick, in: [pick]); player.expanded = true
                 try? await Task.sleep(nanoseconds: 25_000_000_000); player.debugVideoSnapshot()
             }
-            else if mode == 6 { player.demoPlayer(v, list: player.library.feed, mode: 2); player.expanded = false } // mini player over the tab bar
-            else { player.demoPlayer(v, list: player.library.feed, mode: mode) }
+            else if mode == 6 { player.demoPlayer(v, list: feed, mode: 2); player.expanded = false } // mini player over the tab bar
+            else { player.demoPlayer(v, list: feed, mode: mode) }
         }
         #endif
     }

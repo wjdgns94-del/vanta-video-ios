@@ -11,6 +11,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var feed: [Video] = []
     @Published private(set) var recommended: [Video] = []
     @Published private(set) var recommending = false
+    @Published private(set) var recommendFailed = false // the last recommendation round brought nothing back (offline, blocked): the screens say so instead of "no recommendations"
+    @Published private(set) var shortsFailed = false
     @Published private(set) var shorts: [Video] = []
     @Published private(set) var shortsLoading = false
     private(set) var lastShorts: Date?
@@ -120,6 +122,7 @@ final class LibraryStore: ObservableObject {
             return out
         }
         let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(seeds).union(disliked))
+        recommendFailed = mixed.isEmpty
         if mixed.isEmpty { Signals.send("related_parse_fail", detail: ["seeds": "\(seeds.count)"]); return } // keep the cached list
         recommended = mixed; lastRecommend = Date()
         Self.write(recommended, "vanta.recommended")
@@ -147,6 +150,7 @@ final class LibraryStore: ObservableObject {
             return out
         }
         let mixed = RelatedService.mix(lists, excluding: Set(history.map(\.id)).union(disliked))
+        shortsFailed = mixed.isEmpty
         if mixed.isEmpty { Signals.send("shorts_parse_fail", detail: ["channels": "\(channels.count)", "searches": "\(words.count)"]); return } // keep the cached list
         shorts = mixed; lastShorts = Date()
         Self.write(shorts, "vanta.shorts")
@@ -214,9 +218,12 @@ final class LibraryStore: ObservableObject {
                     Channel(id: "UC-9-kyTW8ZkZNDHQJ6FgpwQ", name: "Music", avatar: nil)]
         }
         await refreshFeed()
-        if saved.isEmpty { saved = Array(feed.prefix(4)) }
-        if playlists.isEmpty { createPlaylist(name: "나중에 볼 것", videos: Array(feed.prefix(5))) }
-        if history.isEmpty, let v = feed.first { history = [HistoryEntry(video: v, position: 312, duration: 640, watchedAt: Date())] }
+        let shown = feed.isEmpty ? [Self.demoVideo] : feed // channels unreadable on the runner: the screens still get one fixed video
+        if saved.isEmpty { saved = Array(shown.prefix(4)) }
+        if playlists.isEmpty { createPlaylist(name: "나중에 볼 것", videos: Array(shown.prefix(5))) }
+        if history.isEmpty, let v = shown.first { history = [HistoryEntry(video: v, position: 312, duration: 640, watchedAt: Date())] }
     }
+    /// A fixed, long-lived public video for the capture player screens when no channel could be read.
+    static let demoVideo = Video(id: "dQw4w9WgXcQ", title: "시연 영상", channelName: "Vanta")
     #endif
 }

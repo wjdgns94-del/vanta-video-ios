@@ -20,6 +20,8 @@ struct Video: Codable, Identifiable, Hashable {
     var thumbHQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg") }
     var thumbMQ: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
     var thumbShort: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/oardefault.jpg") } // tall cover; 404 on old non-Shorts
+    /// Tall cover first, then the wide ones (cropped to fit) when YouTube has no tall one.
+    var shortThumbs: [URL?] { [thumbShort, thumbHQ, thumbMQ] }
     var shareURL: URL { isVideoID(id) ? URL(string: "https://youtu.be/\(id)") ?? Self.home : Self.home }
     private static let home = URL(string: "https://www.youtube.com")!
 

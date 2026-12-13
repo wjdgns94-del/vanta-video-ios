@@ -206,8 +206,11 @@ struct HomeView: View {
             if list.count > 4 { CardGrid { ForEach(list.dropFirst(4)) { VideoCard(video: $0, list: list) } } }
         }
         else if topic == 0 ? (lib.recommending || lib.refreshing || !homeLoaded) : topicLoading { SkeletonFeed() }
+        else if topic == 0, lib.recommendFailed || (lib.feedFailed > 0 && lib.feed.isEmpty) { // the channels could not be read: say so instead of "nothing yet"
+            EmptyState(symbol: "wifi.exclamationmark", title: "불러오지 못했어요", detail: "연결을 확인하고 다시 시도해 주세요.") { Task { await lib.refreshFeed(); await lib.refreshRecommended() } }
+        }
         else if topic == 0 { EmptyState(symbol: "sparkles", title: "아직 추천이 없어요", detail: "영상을 한 편 보거나 당겨서 새로고침해 보세요.") }
-        else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") }
+        else { EmptyState(symbol: "magnifyingglass", title: "불러오지 못했어요", detail: "당겨서 새로고침해 보세요.") { Task { await loadTopic() } } }
     }
 
     // First launch: nothing to show yet, so say what to do in one glance.
@@ -242,6 +245,7 @@ struct ShortsTab: View {
                 Group {
                     if !lib.shorts.isEmpty { LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) { ForEach(lib.shorts) { ShortCard(video: $0, list: lib.shorts) } } }
                     else if lib.shortsLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                    else if lib.shortsFailed { EmptyState(symbol: "wifi.exclamationmark", title: "불러오지 못했어요", detail: "연결을 확인하고 다시 시도해 주세요.") { Task { await lib.refreshShorts() } } }
                     else { EmptyState(symbol: "play.square.stack", title: "아직 쇼츠 추천이 없어요", detail: "영상을 한 편 보거나 채널을 구독하면 그 기록으로 골라 드려요.") }
                 }
                 .padding(.horizontal, 12).padding(.top, 8)
@@ -299,6 +303,7 @@ struct SubscriptionsTab: View {
                     }
                     if lib.feed.isEmpty {
                         if lib.refreshing { SkeletonFeed() }
+                        else if lib.feedFailed > 0 && !lib.subs.isEmpty { EmptyState(symbol: "wifi.exclamationmark", title: "불러오지 못했어요", detail: "채널 \(lib.feedFailed)곳을 읽지 못했어요. 연결을 확인하고 다시 시도해 주세요.") { Task { await lib.refreshFeed() } } }
                         else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
                     } else {
                         if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary).padding(.horizontal, 16) }
@@ -343,7 +348,7 @@ struct ShortCard: View {
     var body: some View {
         Button { player.play(video, in: list); player.expanded = true } label: {
             Color(white: 0.14).aspectRatio(9 / 16, contentMode: .fit)
-                .overlay { AsyncImage(url: video.thumbShort) { p in if case .success(let i) = p { i.resizable().scaledToFill() } } }
+                .overlay { FallbackImage(urls: video.shortThumbs) { Image(systemName: "play.square").font(.system(size: 24, weight: .light)).foregroundStyle(.white.opacity(0.35)) } }
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(video.title).font(Pro.semibold.font(13, relativeTo: .footnote)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.white)

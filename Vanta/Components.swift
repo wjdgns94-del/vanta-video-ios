@@ -1,19 +1,42 @@
 import SwiftUI
 
-/// 16:9 thumbnail. hq720 is sharp but 404s on old videos, so it falls back to the 320 px one.
+/// Shows the first picture of `urls` that really is one. i.ytimg.com answers a missing picture with 404 or, for some videos,
+/// with a grey 120x90 "..." image and status 200 (AsyncImage counts that as a success), so both are skipped and the next address is tried.
+/// While loading it is clear; when none works it shows `fallback`.
+struct FallbackImage<Fallback: View>: View {
+    let urls: [URL?]
+    let fallback: Fallback
+    init(urls: [URL?], @ViewBuilder fallback: () -> Fallback) { self.urls = urls; self.fallback = fallback() }
+    @State private var image: UIImage?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
+            else if failed { fallback }
+            else { Color.clear }
+        }
+        .task(id: urls) {
+            image = nil; failed = false
+            for case let url? in urls {
+                guard let (data, resp) = try? await URLSession.shared.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let img = UIImage(data: data), img.size.width > 120 else { continue } // 120 px wide = YouTube's grey placeholder
+                withAnimation(.easeOut(duration: 0.2)) { image = img }
+                return
+            }
+            if !Task.isCancelled { failed = true }
+        }
+    }
+}
+
+/// 16:9 thumbnail. hq720 is sharp but missing on old videos, so it falls back to the 320 px one.
 struct Thumb: View {
     let video: Video
     var hq = false
     var body: some View {
-        AsyncImage(url: hq ? video.thumbHQ : video.thumbMQ, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-            switch phase {
-            case .success(let img): img.resizable().scaledToFill()
-            case .failure: if hq { Thumb(video: video) } else { Rectangle().fill(Color(white: 0.14)).overlay { Image(systemName: "play.rectangle").font(.system(size: 22, weight: .light)).foregroundStyle(.white.opacity(0.35)) } }
-            default: Rectangle().fill(Color(white: 0.14))
-            }
-        }
-        .aspectRatio(16 / 9, contentMode: .fit)
-        .clipped()
+        Color(white: 0.14)
+            .overlay { FallbackImage(urls: hq ? [video.thumbHQ, video.thumbMQ] : [video.thumbMQ]) { Image(systemName: "play.rectangle").font(.system(size: 22, weight: .light)).foregroundStyle(.white.opacity(0.35)) } }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipped()
     }
 }
 
@@ -201,11 +224,13 @@ struct SubscribeButton: View {
 
 struct EmptyState: View {
     let symbol: String, title: String, detail: String
+    var retry: (() -> Void)? = nil // a failure message offers "다시 시도"
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
             Text(title).font(Pro.semibold.font(18))
             Text(detail).font(Pro.medium.font(14)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if let retry { Button("다시 시도", action: retry).buttonStyle(.bordered).padding(.top, 4) }
         }
         .padding(36).frame(maxWidth: .infinity)
     }
@@ -227,13 +252,7 @@ struct ShortThumb: View {
     let video: Video
     var body: some View {
         Color.black.overlay {
-            AsyncImage(url: video.thumbShort) { p in
-                switch p {
-                case .success(let img): img.resizable().scaledToFill()
-                case .failure: Thumb(video: video, hq: true)
-                default: Color.clear
-                }
-            }
+            FallbackImage(urls: video.shortThumbs) { Color.clear }
         }
         .clipped()
     }
