@@ -6,6 +6,7 @@ struct PlayerLayer: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @EnvironmentObject var account: AccountStore
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var channelSheet: Channel?
@@ -325,7 +326,7 @@ struct PlayerLayer: View {
     private func boostPill(top: CGFloat) -> some View {
         VStack {
             Label("2배속으로 재생 중", systemImage: "forward.fill").font(Pro.semibold.font(13)).foregroundStyle(.white)
-                .padding(.horizontal, 12).frame(minHeight: 32).background(.black.opacity(0.6), in: Capsule()).padding(.top, 12 + top)
+                .padding(.horizontal, 12).frame(minHeight: 44).background(.black.opacity(0.6), in: Capsule()).padding(.top, 12 + top)
             Spacer()
         }
         .allowsHitTesting(false).transition(.opacity)
@@ -424,6 +425,7 @@ struct PlayerLayer: View {
                 Text(player.current?.title ?? "").font(Pro.semibold.font(14)).lineLimit(1)
                 Text(player.current?.channelName ?? "").font(Pro.medium.font(12)).foregroundStyle(.secondary).lineLimit(1)
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // the mini bar has a fixed height
             Spacer(minLength: 4)
             Button { player.toggle() } label: { Image(systemName: player.path == .failed ? "arrow.clockwise" : player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 20)).frame(width: 44, height: 44) }
                 .accessibilityLabel(player.path == .failed ? "다시 시도" : player.isPlaying ? "일시정지" : "재생")
@@ -447,7 +449,7 @@ struct PlayerLayer: View {
                 Spacer()
                 HStack(spacing: 10) {
                     ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 32)
-                    Text(v.channelName).font(Pro.semibold.font(14)).foregroundStyle(.white).lineLimit(1)
+                    Text(v.channelName).font(Pro.semibold.font(14)).foregroundStyle(.white).oneLine()
                     if let ch { SubscribeButton(channel: ch) }
                 }
                 Text(v.title).font(Pro.medium.font(14)).lineLimit(2).foregroundStyle(.white)
@@ -470,7 +472,7 @@ struct PlayerLayer: View {
     }
     private func railLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
         VStack(spacing: 2) {
-            Image(systemName: symbol).font(.system(size: 24)).frame(width: 48, height: 40)
+            Image(systemName: symbol).icon(24).frame(minWidth: 48, minHeight: 40)
             Text(text).font(Pro.medium.font(12))
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 3).frame(minWidth: 56, minHeight: 64).contentShape(Rectangle())
@@ -499,13 +501,13 @@ struct PlayerLayer: View {
                     .padding(.horizontal, 12).padding(.top, 12) }
                     if main, !v.channelName.isEmpty || v.channelID != nil {
                         let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar ?? v.avatar ?? chCache.avatar(cid)) }
-                        HStack(spacing: 12) {
+                        (textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))) {
                             Button { if let ch { channelSheet = ch } } label: {
                                 HStack(spacing: 10) {
                                     ChannelAvatar(name: v.channelName, id: v.channelID, url: ch?.avatar, size: 36)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(v.channelName).font(Pro.semibold.font(14)).lineLimit(1).foregroundStyle(YT.primary)
-                                        if let n = v.channelID.flatMap({ chCache.info[$0]?.subs }) { Text(n).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).lineLimit(1) }
+                                        Text(v.channelName).font(Pro.semibold.font(14)).oneLine().foregroundStyle(YT.primary)
+                                        if let n = v.channelID.flatMap({ chCache.info[$0]?.subs }) { Text(n).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).oneLine() }
                                     }
                                 }
                             }.buttonStyle(.plain)
@@ -533,10 +535,10 @@ struct PlayerLayer: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 HStack(spacing: 0) {
-                    Button { lib.toggleLiked(v) } label: { Image(systemName: lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup").font(.system(size: 17)).padding(.horizontal, 14).frame(minHeight: 36).contentShape(Rectangle()) }
+                    Button { lib.toggleLiked(v) } label: { Image(systemName: lib.isLiked(v) ? "hand.thumbsup.fill" : "hand.thumbsup").icon(17).padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle()) }
                         .buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: lib.isLiked(v)).accessibilityLabel("좋아요")
-                    Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 20)
-                    Button { lib.toggleDisliked(v) } label: { Image(systemName: lib.isDisliked(v) ? "hand.thumbsdown.fill" : "hand.thumbsdown").font(.system(size: 17)).padding(.horizontal, 14).frame(minHeight: 36).contentShape(Rectangle()) }
+                    Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 24)
+                    Button { lib.toggleDisliked(v) } label: { Image(systemName: lib.isDisliked(v) ? "hand.thumbsdown.fill" : "hand.thumbsdown").icon(17).padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle()) }
                         .buttonStyle(PressStyle()).sensoryFeedback(.selection, trigger: lib.isDisliked(v)).accessibilityLabel("싫어요")
                 }
                 .foregroundStyle(YT.primary).background(YT.surface, in: Capsule())
@@ -552,7 +554,7 @@ struct PlayerLayer: View {
     }
     private func chipLabel(_ symbol: String, _ text: String, on: Bool) -> some View {
         Label(text, systemImage: symbol).font(Pro.medium.font(14)).foregroundStyle(on ? Brand.accent : YT.primary)
-            .padding(.horizontal, 12).frame(minHeight: 36).background(YT.surface, in: Capsule()).contentShape(Capsule())
+            .padding(.horizontal, 12).frame(minHeight: 44).background(YT.surface, in: Capsule()).contentShape(Capsule())
     }
 }
 
@@ -575,7 +577,7 @@ struct AddChip: View {
     var body: some View {
         Button { open = true } label: {
             Label("재생목록", systemImage: "text.badge.plus").font(Pro.medium.font(14)).foregroundStyle(YT.primary)
-                .padding(.horizontal, 12).frame(minHeight: 36).background(YT.surface, in: Capsule()).contentShape(Capsule())
+                .padding(.horizontal, 12).frame(minHeight: 44).background(YT.surface, in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sheet(isPresented: $open) { AddToPlaylistSheet(video: video) }

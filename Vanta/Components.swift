@@ -110,11 +110,29 @@ struct VideoMenu: ViewModifier {
 extension View { func videoMenu(_ v: Video) -> some View { modifier(VideoMenu(video: v)) } }
 
 /// A grid of cards: one column edge to edge on a phone (YouTube's feed), several columns with a small margin on a wide screen.
+/// One line at normal sizes; at the accessibility text sizes the line wraps instead of cutting information off.
+private struct OneLine: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    func body(content: Content) -> some View { content.lineLimit(size.isAccessibilitySize ? nil : 1) }
+}
+/// A symbol that grows with the text size like the words next to it.
+private struct ScaledIcon: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat
+    let weight: Font.Weight
+    init(_ size: CGFloat, _ weight: Font.Weight) { _size = ScaledMetric(wrappedValue: size, relativeTo: .body); self.weight = weight }
+    func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)) }
+}
+extension View {
+    func oneLine() -> some View { modifier(OneLine()) }
+    func icon(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View { modifier(ScaledIcon(size, weight)) }
+}
+
 struct CardGrid<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var textSize
     @ViewBuilder let content: () -> Content
     var body: some View {
-        let wide = sizeClass == .regular
+        let wide = sizeClass == .regular && !textSize.isAccessibilitySize // big text: one column, like a phone
         LazyVGrid(columns: wide ? [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)] : [GridItem(.flexible())], spacing: wide ? 20 : 0) { content() }
             .padding(.horizontal, wide ? 16 : 0)
     }
@@ -122,6 +140,7 @@ struct CardGrid<Content: View>: View {
 
 /// YouTube's feed card: the thumbnail runs edge to edge on a phone (rounded on iPad), under it the channel picture, a two line title, "channel · views · time", and the ⋮ menu.
 struct VideoCard: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -147,9 +166,9 @@ struct VideoCard: View {
                         ChannelAvatar(name: video.channelName, id: video.channelID, url: lib.subs.first { $0.id == video.channelID }?.avatar ?? video.avatar, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             // iPad grid (several columns side by side): two lines reserved so neighbouring cards line up; a phone has one column, no gap
-                            Text(video.title).font(Pro.semibold.font(15, relativeTo: .body)).lineLimit(2, reservesSpace: wide).multilineTextAlignment(.leading).foregroundStyle(YT.primary)
+                            Text(video.title).font(Pro.semibold.font(15, relativeTo: .body)).lineLimit(textSize.isAccessibilitySize ? 8 : 2, reservesSpace: wide && !textSize.isAccessibilitySize).multilineTextAlignment(.leading).foregroundStyle(YT.primary)
                             Text([video.channelName, video.meta].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).lineLimit(1).multilineTextAlignment(.leading)
+                                .font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).oneLine().multilineTextAlignment(.leading)
                         }
                         Spacer(minLength: 0)
                     }
@@ -171,6 +190,7 @@ struct VideoCard: View {
 
 /// Compact row: scanning lists (search, up next, saved).
 struct VideoRow: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     let video: Video
@@ -185,10 +205,10 @@ struct VideoRow: View {
                     .overlay(alignment: .bottomTrailing) { if let d = video.duration { DurationBadge(text: d).scaleEffect(0.85, anchor: .bottomTrailing) } }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(video.title).font(Pro.semibold.font(15, relativeTo: .subheadline)).lineLimit(3).multilineTextAlignment(.leading)
+                    Text(video.title).font(Pro.semibold.font(15, relativeTo: .subheadline)).lineLimit(textSize.isAccessibilitySize ? 8 : 3).multilineTextAlignment(.leading)
                         .foregroundStyle(isCurrent ? Brand.accent : .primary)
-                    Text(video.channelName).font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).lineLimit(1)
-                    if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.secondary).lineLimit(1) } // the dimmest gray was about 2:1 on black
+                    Text(video.channelName).font(Pro.medium.font(13, relativeTo: .footnote)).foregroundStyle(.secondary).oneLine()
+                    if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.secondary).oneLine() } // the dimmest gray was about 2:1 on black
                 }
                 Spacer(minLength: 0)
             }
@@ -212,7 +232,7 @@ struct SubscribeButton: View {
                 if on { Image(systemName: "bell").font(.system(size: 14, weight: .medium)) }
                 Text(on ? "구독중" : "구독").font(Pro.semibold.font(14))
             }
-            .padding(.horizontal, 16).frame(maxWidth: wide ? .infinity : nil, minHeight: 36)
+            .padding(.horizontal, 16).frame(maxWidth: wide ? .infinity : nil, minHeight: 44)
             .foregroundStyle(on ? YT.primary : Color.black)
             .background(on ? AnyShapeStyle(YT.surface) : AnyShapeStyle(Color.white), in: Capsule()).contentShape(Capsule())
         }

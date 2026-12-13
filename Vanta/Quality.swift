@@ -101,7 +101,7 @@ struct PlayerSettingsSheet: View {
                     if let detail { Text(detail).font(Pro.medium.font(13)).foregroundStyle(YT.secondary).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 8)
-                if let value { Text(value).font(Pro.medium.font(14)).foregroundStyle(YT.secondary).lineLimit(1) }
+                if let value { Text(value).font(Pro.medium.font(14)).foregroundStyle(YT.secondary).oneLine() }
                 if chevron { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(YT.secondary) }
             }
             .padding(.horizontal, 20).frame(minHeight: 52).contentShape(Rectangle())

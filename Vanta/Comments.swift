@@ -113,7 +113,7 @@ struct CommentsSheet: View {
                         Avatar(name: c.author, url: c.avatar, size: 36)
                         VStack(alignment: .leading, spacing: 5) {
                             Text([c.author, c.when.map { relative.localizedString(for: $0, relativeTo: Date()) }].compactMap { $0 }.joined(separator: " · "))
-                                .font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(.secondary).oneLine()
                             Text(c.text).font(Pro.medium.font(15, relativeTo: .subheadline)).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 16) {
                                 Label(koCount(c.likes), systemImage: "hand.thumbsup").labelStyle(.titleAndIcon)

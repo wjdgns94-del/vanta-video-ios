@@ -160,7 +160,7 @@ struct RootView: View {
         return Button { if value == 5 { creating = true } else { reselect(value); tab = value } } label: {
             VStack(spacing: 4) {
                 Group { if symbol == "shorts" { ShortsIcon.image(filled: on).renderingMode(.template) } else { Image(systemName: symbol).symbolVariant(on ? .fill : .none) } }
-                    .font(.system(size: 22)).frame(height: 26)
+                    .icon(22).frame(minHeight: 26)
                 Text(title).font(Pro.medium.font(11, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.5) // the rail is 84 pt wide at any text size
             }
             .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 60)

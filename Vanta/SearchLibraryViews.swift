@@ -69,7 +69,7 @@ struct SearchView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onSubmit { Task { await run(text) } }
                 if !text.isEmpty {
-                    Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(YT.secondary).frame(width: 36, height: 36) }.accessibilityLabel("지우기")
+                    Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(YT.secondary).frame(width: 44, height: 44) }.accessibilityLabel("지우기")
                 }
             }
             .padding(.leading, 16).padding(.trailing, 4).frame(height: 40).background(YT.surface, in: Capsule())
@@ -86,7 +86,7 @@ struct SearchView: View {
                 NavigationLink(value: c) {
                     HStack(spacing: 14) {
                         ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 52)
-                        Text(c.name).font(Pro.semibold.font(16)).lineLimit(1).foregroundStyle(YT.primary)
+                        Text(c.name).font(Pro.semibold.font(16)).oneLine().foregroundStyle(YT.primary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -99,7 +99,7 @@ struct SearchView: View {
     private func suggestionRow(_ q: String, symbol: String) -> some View {
         HStack(spacing: 0) {
             Button { text = q; Task { await run(q) } } label: {
-                HStack(spacing: 16) { Image(systemName: symbol).foregroundStyle(YT.secondary).frame(width: 24); Text(q).font(Pro.medium.font(16)).foregroundStyle(YT.primary).lineLimit(1); Spacer(minLength: 0) }
+                HStack(spacing: 16) { Image(systemName: symbol).foregroundStyle(YT.secondary).frame(width: 24); Text(q).font(Pro.medium.font(16)).foregroundStyle(YT.primary).oneLine(); Spacer(minLength: 0) }
                     .padding(.leading, 16).frame(minHeight: 48).contentShape(Rectangle())
             }
             Button { text = q; focused = true } label: { Image(systemName: "arrow.up.left").foregroundStyle(YT.secondary).frame(width: 48, height: 48) }.accessibilityLabel("입력창에 넣기")
@@ -137,6 +137,8 @@ struct SearchView: View {
 
 /// YouTube's "나" (You) tab: you at the top, shelves for history and playlists, then the lists.
 struct LibraryView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var tileW: CGFloat { textSize.isAccessibilitySize ? 240 : 160 } // big text: wider tiles so the words are not cut
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @EnvironmentObject var account: AccountStore
@@ -152,7 +154,7 @@ struct LibraryView: View {
                     HStack(spacing: 16) {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 72)).foregroundStyle(YT.secondary).frame(width: 72, height: 72)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(account.signedIn ? (account.name ?? "내 계정") : "Vanta").font(Pro.extrabold.font(22, relativeTo: .title2)).foregroundStyle(YT.primary).lineLimit(1)
+                            Text(account.signedIn ? (account.name ?? "내 계정") : "Vanta").font(Pro.extrabold.font(22, relativeTo: .title2)).foregroundStyle(YT.primary).oneLine()
                             Text("구독 \(lib.subs.count)개 · 저장한 영상 \(lib.saved.count)개").font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary)
                         }
                         Spacer(minLength: 0)
@@ -166,15 +168,15 @@ struct LibraryView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(alignment: .top, spacing: 12) { // not lazy: a lazy row sized itself to the 90 pt "new playlist" tile and cut the names off
                                 Button { newName = ""; naming = true } label: {
-                                    VStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 22)); Text("새 재생목록").font(Pro.medium.font(12)) }
-                                        .foregroundStyle(YT.primary).frame(width: 160, height: 90).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    VStack(spacing: 4) { Image(systemName: "plus").icon(22); Text("새 재생목록").font(Pro.medium.font(12)) }
+                                        .foregroundStyle(YT.primary).frame(width: tileW, height: 90).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                                 ForEach(lib.playlists + lib.remote) { p in
                                     NavigationLink(value: p.id) {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            if let v = p.videos.first { Thumb(video: v).frame(width: 160, height: 90).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) } // fixed height: inside a NavigationLink the picture shrank to a small, unrounded strip
-                                            else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(YT.surface).frame(width: 160, height: 90) }
-                                            Text(p.name).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(2).multilineTextAlignment(.leading).frame(width: 160, alignment: .leading)
+                                            if let v = p.videos.first { Thumb(video: v).frame(width: tileW, height: 90).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) } // fixed height: inside a NavigationLink the picture shrank to a small, unrounded strip
+                                            else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(YT.surface).frame(width: tileW, height: 90) }
+                                            Text(p.name).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(textSize.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading).frame(width: tileW, alignment: .leading)
                                             Text("영상 \(p.videos.count)개").font(Pro.medium.font(12)).foregroundStyle(YT.secondary)
                                         }
                                     }
@@ -213,7 +215,7 @@ struct LibraryView: View {
             HStack {
                 Text(title).font(Pro.semibold.font(18)).foregroundStyle(YT.primary).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if let all { NavigationLink { all } label: { Text("모두 보기").font(Pro.medium.font(13)).foregroundStyle(YT.primary).padding(.horizontal, 12).frame(minHeight: 32).background(YT.surface, in: Capsule()) } }
+                if let all { NavigationLink { all } label: { Text("모두 보기").font(Pro.medium.font(13)).foregroundStyle(YT.primary).padding(.horizontal, 12).frame(minHeight: 44).background(YT.surface, in: Capsule()) } }
             }
             .padding(.horizontal, 16)
             content()
@@ -222,9 +224,9 @@ struct LibraryView: View {
     private func videoTile(_ v: Video, list: [Video]) -> some View {
         Button { player.play(v, in: list); player.expanded = true } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Thumb(video: v).frame(width: 160).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(v.title).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(2).multilineTextAlignment(.leading).frame(width: 160, alignment: .leading)
-                Text(v.channelName).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).lineLimit(1).frame(width: 160, alignment: .leading)
+                Thumb(video: v).frame(width: tileW).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(v.title).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(textSize.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading).frame(width: tileW, alignment: .leading)
+                Text(v.channelName).font(Pro.medium.font(12)).foregroundStyle(YT.secondary).oneLine().frame(width: tileW, alignment: .leading)
             }
         }
         .buttonStyle(PressStyle(scale: 0.97))
@@ -272,7 +274,7 @@ struct SubsView: View {
             if lib.subs.isEmpty { EmptyState(symbol: "person.2", title: "구독한 채널이 없어요", detail: "검색에서 채널을 구독하거나 구독 목록을 가져오세요.").emptyRow() }
             ForEach(lib.subs) { c in
                 NavigationLink { ChannelView(channel: c) } label: {
-                    HStack(spacing: 12) { ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).lineLimit(1) }
+                    HStack(spacing: 12) { ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 40); Text(c.name).font(Pro.semibold.font(16)).oneLine() }
                 }
             }
             .onDelete { o in o.map { lib.subs[$0] }.forEach { lib.toggleSub($0) } }

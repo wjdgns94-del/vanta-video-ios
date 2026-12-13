@@ -26,7 +26,7 @@ struct TopBar: ViewModifier {
                 CastButton().frame(width: 44, height: 44)
                 barButton("bell", "알림") { notifications = true }
                 barButton("magnifyingglass", "검색") { search = true }
-                Button { tab = 2 } label: { Image(systemName: "person.crop.circle.fill").font(.system(size: 26)).foregroundStyle(YT.secondary).frame(width: 44, height: 44) }
+                Button { tab = 2 } label: { Image(systemName: "person.crop.circle.fill").icon(26).foregroundStyle(YT.secondary).frame(width: 44, height: 44) }
                     .accessibilityLabel("나")
             }
             .padding(.leading, 16).padding(.trailing, 4).frame(height: 52)
@@ -134,8 +134,10 @@ struct HomeView: View {
                 .task { // simulator captures: -vanta.scrollShelf 1 scrolls the Shorts row into view once it has loaded
                     guard UserDefaults.standard.bool(forKey: "vanta.scrollShelf") else { return }
                     for _ in 0..<120 { if !lib.shorts.isEmpty { break }; try? await Task.sleep(nanoseconds: 500_000_000) } // wait for the Shorts, however slow the runner is
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    withAnimation { proxy.scrollTo("shelf", anchor: .center) }
+                    for _ in 0..<4 { // a lazy list only knows the real heights of rows it has drawn: scroll again until it lands on the Shorts row
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        proxy.scrollTo("shelf", anchor: .center)
+                    }
                 }
                 #endif
                 .refreshable { topicVideos[topic] = nil; await lib.refreshFeed(); await lib.refreshRecommended(); if topic > 0 { await loadTopic() } }
@@ -172,12 +174,12 @@ struct HomeView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { search = true } label: { Image(systemName: "safari").font(.system(size: 18)).foregroundStyle(YT.primary).frame(width: 40, height: 32).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous)) }
+                Button { search = true } label: { Image(systemName: "safari").icon(18).foregroundStyle(YT.primary).frame(minWidth: 44, minHeight: 44).background(YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous)) }
                     .accessibilityLabel("탐색")
-                Rectangle().fill(YT.surface).frame(width: 1, height: 24)
+                Rectangle().fill(YT.surface).frame(width: 1, height: 28)
                 ForEach(Self.topics.indices, id: \.self) { i in
                     Button { topic = i } label: {
-                        Text(Self.topics[i]).font(Pro.medium.font(14)).padding(.horizontal, 12).frame(minHeight: 32)
+                        Text(Self.topics[i]).font(Pro.medium.font(14)).padding(.horizontal, 12).frame(minHeight: 44)
                             .foregroundStyle(topic == i ? Color.black : YT.primary)
                             .background(topic == i ? Color.white : YT.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
@@ -276,6 +278,8 @@ struct ShortsTab: View {
 struct SubscriptionsTab: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .caption) private var nameWidth: CGFloat = 64 // the channel name under its picture grows with the text
     @State private var search = false
     /// The channels that could not be read, by name (first three, then "외 N곳").
     private var failedNames: String {
@@ -295,7 +299,7 @@ struct SubscriptionsTab: View {
                                         NavigationLink(value: c) {
                                             VStack(spacing: 6) {
                                                 ChannelAvatar(name: c.name, id: c.id, url: c.avatar, size: 56)
-                                                Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).lineLimit(1).frame(width: 64).foregroundStyle(YT.primary)
+                                                Text(c.name).font(Pro.medium.font(12, relativeTo: .caption)).oneLine().frame(width: nameWidth).foregroundStyle(YT.primary)
                                             }
                                         }
                                         .buttonStyle(PressStyle())
@@ -312,8 +316,8 @@ struct SubscriptionsTab: View {
                         else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
                     } else {
                         if lib.feedFailed > 0 {
-                            HStack(spacing: 8) {
-                                Text("못 불러온 채널: \(failedNames)").font(Pro.medium.font(13)).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            (textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
+                                Text("못 불러온 채널: \(failedNames)").font(Pro.medium.font(13)).foregroundStyle(.secondary).lineLimit(textSize.isAccessibilitySize ? nil : 2).frame(maxWidth: .infinity, alignment: .leading)
                                 Button("다시 시도") { Task { await lib.refreshFeed() } }.buttonStyle(.bordered).font(Pro.semibold.font(13)).frame(minHeight: 44)
                             }.padding(.horizontal, 16)
                         }
@@ -362,7 +366,7 @@ struct ShortCard: View {
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(video.title).font(Pro.semibold.font(13, relativeTo: .footnote)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.white)
-                        if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(11, relativeTo: .caption2)).lineLimit(1).foregroundStyle(.white.opacity(0.85)) }
+                        if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(11, relativeTo: .caption2)).oneLine().foregroundStyle(.white.opacity(0.85)) }
                     }
                     .padding(8).padding(.top, 36).frame(maxWidth: .infinity, alignment: .leading).dynamicTypeSize(...DynamicTypeSize.xxxLarge) // the card is a fixed 130 pt column: its text stops growing before it spills out
                     .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.78), location: 0.3), .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)) // dark already where the title starts
@@ -416,7 +420,7 @@ struct ChannelView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(name).font(Pro.extrabold.font(22, relativeTo: .title2)).lineLimit(2).foregroundStyle(YT.primary)
                     if !metaLine.isEmpty { Text(metaLine).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary) }
-                    if let a = info?.about, !a.isEmpty { Text(a + " ›").font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).lineLimit(1) }
+                    if let a = info?.about, !a.isEmpty { Text(a + " ›").font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary).oneLine() }
                 }
                 Spacer(minLength: 0)
             }
