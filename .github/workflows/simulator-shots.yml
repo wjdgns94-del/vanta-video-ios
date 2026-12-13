@@ -107,8 +107,6 @@ jobs:
             UDID=$(xcrun simctl list devices available | grep -m1 "$1" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
             [ -z "$UDID" ] && { echo "no device for $1"; return 1; }
             lim 60 xcrun simctl boot "$UDID"; lim 240 xcrun simctl bootstatus "$UDID" -b
-            # iPad ignores rotation requests from apps that allow split-screen: for this capture-only build, mark it full-screen so landscape can be shot.
-            [ "$3" = "ipad" ] && plutil -replace UIRequiresFullScreen -bool true build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist
             lim 120 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
             snap() { # $1 = name, $2 = seconds to wait, rest = launch arguments
               n=$1; w=$2; shift 2
@@ -151,6 +149,24 @@ jobs:
             rm -f "$DOC/signals.jsonl"
             snap play_embed 50 -vanta.tab 0 -vanta.demo 5 -vanta.video dQw4w9WgXcQ -vanta.forceEmbed 1
             cp "$DOC/signals.jsonl" "shots/${P}_play_embed_signals.jsonl" || echo "no signals file: no failure was recorded" > "shots/${P}_play_embed_signals.jsonl"
+            # largest accessibility text size (the Settings > Accessibility > Larger Text maximum), then back to normal
+            lim 30 xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large || true
+            snap big_home 40 -vanta.tab 0 -vanta.demo 1
+            snap big_subs 30 -vanta.tab 4 -vanta.demo 1
+            snap big_library 16 -vanta.tab 2 -vanta.demo 1
+            snap big_player 30 -vanta.tab 0 -vanta.demo 2
+            lim 30 xcrun simctl ui "$UDID" content_size large || true
+            if [ "$3" = "ipad" ]; then
+              # the simulator cannot start Split View by itself: -vanta.splitWidth lays the app out in a window that wide (a third = phone layout, a half = regular layout) on the left
+              snap split3_home 40 -vanta.tab 0 -vanta.demo 1 -vanta.splitWidth 375
+              snap split3_player 30 -vanta.tab 0 -vanta.demo 2 -vanta.splitWidth 375
+              snap split2_home 40 -vanta.tab 0 -vanta.demo 1 -vanta.splitWidth 678
+              snap split2_subs 30 -vanta.tab 4 -vanta.demo 1 -vanta.splitWidth 678
+              snap split2_player 30 -vanta.tab 0 -vanta.demo 2 -vanta.splitWidth 678
+              # iPad ignores rotation requests from apps that allow Split View: only for this last shot, mark the capture build full-screen so landscape can be shot (a re-install keeps the earlier shots multitasking-enabled).
+              plutil -replace UIRequiresFullScreen -bool true build/Build/Products/Debug-iphonesimulator/Vanta.app/Info.plist
+              lim 120 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Vanta.app
+            fi
             # landscape last: the simulator keeps the rotation, so every shot after it would come out sideways
             snap player_landscape 30 -vanta.tab 0 -vanta.demo 2 -vanta.landscape 1
             lim 30 xcrun simctl terminate "$UDID" $APP || true

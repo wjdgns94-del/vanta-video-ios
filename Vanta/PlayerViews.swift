@@ -37,14 +37,17 @@ struct PlayerLayer: View {
             let short = full && first // Shorts fill the screen top to bottom, swipe up = next
             let bgOpacity: Double = short ? max(0, 1 - Double(abs(dragX) / max(W, 1))) : 1 // the page behind shows while a Short slides sideways
             let landscape = (W > H && W < 1000) || (full && padFull) // iPad keeps the portrait-style page at any rotation unless asked for full screen
-            let portraitH: CGFloat = min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
+            let side = W >= 1000 && W > H && !landscape && !short // iPad held wide: video + title/comments on the left, related videos in a column on the right (like YouTube's tablet watch page)
+            let portraitW: CGFloat = side ? (W * 0.66).rounded() : W
+            let portraitH: CGFloat = side ? min(portraitW * 9 / 16, H - safe.top) : min(W * 9 / 16, H * 0.6) // wide iPad windows: the video stops at 60% of the height so the details stay readable (black bars at the sides)
+            let fullW: CGFloat = landscape || short ? W : portraitW
             let fullH: CGFloat = landscape || short ? H : portraitH
             let fullY: CGFloat = landscape || short ? 0 : safe.top
             let miniY: CGFloat = (Self.tabBarTop(below: H / 2) ?? H - safe.bottom) - 58.5 // sits right on the real tab bar like YouTube's mini player (or on the home bar when there is none, e.g. iPad's side rail)
             let travel: CGFloat = max(1, miniY - fullY) // how far the video moves between the open page and the mini bar
             // 1 = open, 0 = mini bar; in between while a finger pulls the page down (or the mini bar up): the video, the page and the mini bar all follow it
             let t: CGFloat = Self.openness(full: full, short: short, drag: drag, travel: travel)
-            let vw: CGFloat = mix(104, W, t)
+            let vw: CGFloat = mix(104, fullW, t)
             let vh: CGFloat = mix(58.5, fullH, t)
             let vx: CGFloat = mix(safe.leading, 0, t)
             let vy: CGFloat = mix(miniY, fullY, t)
@@ -55,7 +58,13 @@ struct PlayerLayer: View {
                     Color.black.opacity(bgOpacity * Double(t)).ignoresSafeArea()
                     if !landscape && !short {
                         // the page under the video keeps its place and just rides down with the video's bottom edge, fading out
-                        details(bottom: safe.bottom).padding(.top, safe.top + portraitH).offset(y: vy + vh - (safe.top + portraitH)).opacity(Double(t))
+                        let slide = vy + vh - (safe.top + portraitH)
+                        if side {
+                            details(bottom: safe.bottom, related: false).padding(.top, safe.top + portraitH).padding(.trailing, W - portraitW).offset(y: slide).opacity(Double(t))
+                            details(bottom: safe.bottom, main: false).padding(.top, safe.top).padding(.leading, portraitW).offset(y: slide).opacity(Double(t))
+                        } else {
+                            details(bottom: safe.bottom).padding(.top, safe.top + portraitH).offset(y: slide).opacity(Double(t))
+                        }
                     }
                 }
                 if player.current != nil {
@@ -479,16 +488,16 @@ struct PlayerLayer: View {
     }
 
     // MARK: details under the video (YouTube's watch page: title, views and date, channel row, action pills, comments card, related cards)
-    private func details(bottom: CGFloat) -> some View {
+    private func details(bottom: CGFloat, main: Bool = true, related: Bool = true) -> some View {
         ScrollView {
             if let v = player.current {
                 VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    if main { VStack(alignment: .leading, spacing: 4) {
                         Text(v.title.isEmpty ? "불러오는 중…" : v.title).font(Pro.semibold.font(17, relativeTo: .headline)).foregroundStyle(YT.primary).lineLimit(2)
                         if !v.meta.isEmpty { Text(v.meta).font(Pro.medium.font(12, relativeTo: .caption)).foregroundStyle(YT.secondary) }
                     }
-                    .padding(.horizontal, 12).padding(.top, 12)
-                    if !v.channelName.isEmpty || v.channelID != nil {
+                    .padding(.horizontal, 12).padding(.top, 12) }
+                    if main, !v.channelName.isEmpty || v.channelID != nil {
                         let ch = v.channelID.map { cid in Channel(id: cid, name: v.channelName, avatar: lib.subs.first { $0.id == cid }?.avatar ?? v.avatar ?? chCache.avatar(cid)) }
                         HStack(spacing: 12) {
                             Button { if let ch { channelSheet = ch } } label: {
@@ -505,9 +514,8 @@ struct PlayerLayer: View {
                         }
                         .padding(.horizontal, 12)
                     }
-                    actions(v)
-                    CommentsBlock(video: v).padding(.horizontal, 12)
-                    if !player.upNext.isEmpty {
+                    if main { actions(v); CommentsBlock(video: v).padding(.horizontal, 12) }
+                    if related, !player.upNext.isEmpty {
                         // like YouTube's watch page: the related videos are the same big cards as the home feed
                         CardGrid { ForEach(player.upNext.prefix(25)) { VideoCard(video: $0, list: player.queue) } }.padding(.top, 8)
                     }

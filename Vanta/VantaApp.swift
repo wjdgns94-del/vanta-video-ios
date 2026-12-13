@@ -17,8 +17,23 @@ struct VantaApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(player).environmentObject(player.library).environmentObject(player.library.account).preferredColorScheme(.dark)
+            RootView().environmentObject(player).environmentObject(player.library).environmentObject(player.library.account).preferredColorScheme(.dark).debugSplit()
         }
+    }
+}
+
+extension View {
+    /// Simulator captures: -vanta.splitWidth N lays the app out in a window N points wide on the left, like Split View (the simulator cannot start one). Not in release builds.
+    @ViewBuilder func debugSplit() -> some View {
+        #if DEBUG
+        let w = CGFloat(UserDefaults.standard.double(forKey: "vanta.splitWidth"))
+        if w > 0 {
+            self.frame(width: w).environment(\.horizontalSizeClass, w < 600 ? .compact : .regular)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(Color.black.ignoresSafeArea())
+        } else { self }
+        #else
+        self
+        #endif
     }
 }
 
@@ -60,7 +75,8 @@ struct RootView: View {
         return true
         #endif
     }
-    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    @Environment(\.horizontalSizeClass) private var hSize
+    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad && hSize != .compact } // a narrow iPad window (Split View third, Slide Over) gets the phone tab bar: an 84 pt rail would eat a quarter of it
     private var shown: Int { tab == 1 ? 0 : tab }
 
     var body: some View {
@@ -145,7 +161,7 @@ struct RootView: View {
             VStack(spacing: 4) {
                 Group { if symbol == "shorts" { ShortsIcon.image(filled: on).renderingMode(.template) } else { Image(systemName: symbol).symbolVariant(on ? .fill : .none) } }
                     .font(.system(size: 22)).frame(height: 26)
-                Text(title).font(Pro.medium.font(11, relativeTo: .caption2))
+                Text(title).font(Pro.medium.font(11, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.5) // the rail is 84 pt wide at any text size
             }
             .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 60)
             .background(on ? YT.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())

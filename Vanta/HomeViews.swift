@@ -277,6 +277,11 @@ struct SubscriptionsTab: View {
     @EnvironmentObject var player: PlayerStore
     @EnvironmentObject var lib: LibraryStore
     @State private var search = false
+    /// The channels that could not be read, by name (first three, then "외 N곳").
+    private var failedNames: String {
+        let n = lib.feedFailedChannels.map { $0.name.isEmpty ? "이름 없는 채널" : $0.name }
+        return n.prefix(3).joined(separator: ", ") + (n.count > 3 ? " 외 \(n.count - 3)곳" : "")
+    }
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -303,10 +308,15 @@ struct SubscriptionsTab: View {
                     }
                     if lib.feed.isEmpty {
                         if lib.refreshing { SkeletonFeed() }
-                        else if lib.feedFailed > 0 && !lib.subs.isEmpty { EmptyState(symbol: "wifi.exclamationmark", title: "불러오지 못했어요", detail: "채널 \(lib.feedFailed)곳을 읽지 못했어요. 연결을 확인하고 다시 시도해 주세요.") { Task { await lib.refreshFeed() } } }
+                        else if lib.feedFailed > 0 && !lib.subs.isEmpty { EmptyState(symbol: "wifi.exclamationmark", title: "불러오지 못했어요", detail: "못 읽은 채널: \(failedNames)\n연결을 확인하고 다시 시도해 주세요.") { Task { await lib.refreshFeed() } } }
                         else { EmptyState(symbol: "tray", title: "아직 새 영상이 없어요", detail: lib.subs.isEmpty ? "채널을 구독하면 여기에 최신 영상이 모여요." : "당겨서 새로고침해 보세요.") }
                     } else {
-                        if lib.feedFailed > 0 { Text("채널 \(lib.feedFailed)곳은 불러오지 못했어요. 당겨서 다시 시도해 보세요.").font(Pro.medium.font(13)).foregroundStyle(.secondary).padding(.horizontal, 16) }
+                        if lib.feedFailed > 0 {
+                            HStack(spacing: 8) {
+                                Text("못 불러온 채널: \(failedNames)").font(Pro.medium.font(13)).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                Button("다시 시도") { Task { await lib.refreshFeed() } }.buttonStyle(.bordered).font(Pro.semibold.font(13)).frame(minHeight: 44)
+                            }.padding(.horizontal, 16)
+                        }
                         CardGrid { ForEach(lib.feed) { VideoCard(video: $0, list: lib.feed) } }
                     }
                 }
@@ -354,8 +364,8 @@ struct ShortCard: View {
                         Text(video.title).font(Pro.semibold.font(13, relativeTo: .footnote)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.white)
                         if !video.meta.isEmpty { Text(video.meta).font(Pro.medium.font(11, relativeTo: .caption2)).lineLimit(1).foregroundStyle(.white.opacity(0.85)) }
                     }
-                    .padding(8).padding(.top, 24).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                    .padding(8).padding(.top, 36).frame(maxWidth: .infinity, alignment: .leading).dynamicTypeSize(...DynamicTypeSize.xxxLarge) // the card is a fixed 130 pt column: its text stops growing before it spills out
+                    .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.78), location: 0.3), .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)) // dark already where the title starts
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())

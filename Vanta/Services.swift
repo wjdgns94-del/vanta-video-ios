@@ -225,13 +225,13 @@ enum ChannelFeed {
         return p.videos
     }
 
-    /// Newest first across all channels; one broken channel never hides the others. `failed` counts channels that errored.
-    static func merged(_ channels: [Channel]) async -> (videos: [Video], failed: Int) {
-        var all: [Video] = [], failed = 0
+    /// Newest first across all channels; one broken channel never hides the others. `failed` lists the channels that errored.
+    static func merged(_ channels: [Channel]) async -> (videos: [Video], failed: [Channel]) {
+        var all: [Video] = [], failed: [Channel] = []
         for chunk in stride(from: 0, to: channels.count, by: 8).map({ Array(channels[$0..<min($0 + 8, channels.count)]) }) {
-            await withTaskGroup(of: [Video]?.self) { g in
-                for c in chunk { g.addTask { try? await latest(c.id) } }
-                for await r in g { if let r { all += r } else { failed += 1 } }
+            await withTaskGroup(of: (Channel, [Video]?).self) { g in
+                for c in chunk { g.addTask { (c, try? await latest(c.id)) } }
+                for await (c, r) in g { if let r { all += r } else { failed.append(c) } }
             }
         }
         return (all.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }, failed)

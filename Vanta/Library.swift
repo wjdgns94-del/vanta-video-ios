@@ -12,13 +12,14 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var recommended: [Video] = []
     @Published private(set) var recommending = false
     @Published private(set) var recommendFailed = false // the last recommendation round brought nothing back (offline, blocked): the screens say so instead of "no recommendations"
+    var feedFailed: Int { feedFailedChannels.count }
     @Published private(set) var shortsFailed = false
     @Published private(set) var shorts: [Video] = []
     @Published private(set) var shortsLoading = false
     private(set) var lastShorts: Date?
     private(set) var lastRecommend: Date?
     @Published private(set) var refreshing = false
-    @Published private(set) var feedFailed = 0 // channels whose feed could not be read in the last refresh
+    @Published private(set) var feedFailedChannels: [Channel] = [] // channels whose feed could not be read in the last refresh
     @Published private(set) var lastRefresh: Date?
     @Published private(set) var remote: [Playlist] = []   // mirrors of the signed-in Google account's playlists (read-only)
     @Published private(set) var liked: Set<String> = []   // video ids the account has liked
@@ -98,8 +99,8 @@ final class LibraryStore: ObservableObject {
         refreshing = true
         let r = await ChannelFeed.merged(subs)
         refreshing = false
-        feedFailed = r.failed
-        if r.videos.isEmpty && r.failed == subs.count { Signals.send("feed_fail", detail: ["channels": "\(subs.count)"]); return } // keep the cached feed
+        feedFailedChannels = r.failed
+        if r.videos.isEmpty && r.failed.count == subs.count { Signals.send("feed_fail", detail: ["channels": "\(subs.count)"]); return } // keep the cached feed
         feed = Array(r.videos.filter { !disliked.contains($0.id) }.prefix(120)); lastRefresh = Date()
         Self.write(feed, "vanta.feed"); UserDefaults.standard.set(lastRefresh, forKey: "vanta.feedAt")
     }
