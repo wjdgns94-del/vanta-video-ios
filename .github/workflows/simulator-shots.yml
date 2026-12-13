@@ -177,6 +177,8 @@ jobs:
             snap home 40 -vanta.tab 0 -vanta.demo 1
             snap search 40 -vanta.tab 1 -vanta.demo 1 -vanta.query "아이유"
             snap skeleton 25 -vanta.tab 0 -vanta.demo 1 -vanta.skeleton 1
+            snap home_shorts_row 75 -vanta.tab 0 -vanta.demo 1 -vanta.scrollShelf 1
+            snap shorts_open 70 -vanta.tab 3 -vanta.demo 1 -vanta.shortsOpen 1
             snap shorts_tab 40 -vanta.tab 3 -vanta.demo 1
             snap subs_tab 35 -vanta.tab 4 -vanta.demo 1
             snap library 25 -vanta.tab 2 -vanta.demo 1

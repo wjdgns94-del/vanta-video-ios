@@ -129,6 +129,13 @@ struct HomeView: View {
                     }
                 }
                 .contentMargins(.bottom, player.current != nil ? 76 : 8, for: .scrollContent)
+                #if DEBUG
+                .task { // simulator captures: -vanta.scrollShelf 1 scrolls the Shorts row into view once it has loaded
+                    guard UserDefaults.standard.bool(forKey: "vanta.scrollShelf") else { return }
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    withAnimation { proxy.scrollTo("shelf", anchor: .center) }
+                }
+                #endif
                 .refreshable { topicVideos[topic] = nil; await lib.refreshFeed(); await lib.refreshRecommended(); if topic > 0 { await loadTopic() } }
                 .onReceive(NotificationCenter.default.publisher(for: .vantaReselect)) { n in // the Home tab tapped again: back to the top, like YouTube
                     if (n.object as? Int) == 0 { withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("top", anchor: .top) } }
@@ -192,7 +199,7 @@ struct HomeView: View {
         if forceSkeleton { SkeletonFeed() }
         else if !list.isEmpty { // YouTube's home: a few videos, then a Shorts row in the middle, then the rest
             CardGrid { ForEach(list.prefix(4)) { VideoCard(video: $0, list: list) } }.padding(.top, 4)
-            if topic == 0, !lib.shorts.isEmpty { ShortsShelf(shorts: lib.shorts) }
+            if topic == 0, !lib.shorts.isEmpty { ShortsShelf(shorts: lib.shorts).id("shelf") }
             if list.count > 4 { CardGrid { ForEach(list.dropFirst(4)) { VideoCard(video: $0, list: list) } } }
         }
         else if topic == 0 ? lib.recommending : topicLoading { SkeletonFeed() }
@@ -249,7 +256,8 @@ struct ShortsTab: View {
     }
     private func openFirst() {
         #if DEBUG
-        if UserDefaults.standard.integer(forKey: "vanta.demo") > 0 { return } // simulator captures take their own pictures of this tab
+        // simulator captures take their own pictures of this tab, except -vanta.shortsOpen 1 (the tap-opens-the-feed moment)
+        if UserDefaults.standard.integer(forKey: "vanta.demo") > 0, !UserDefaults.standard.bool(forKey: "vanta.shortsOpen") { return }
         #endif
         guard tab == 3, !opened, let first = lib.shorts.first, !(player.expanded && player.current?.short == true) else { return }
         opened = true

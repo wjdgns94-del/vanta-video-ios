@@ -172,7 +172,7 @@ struct LibraryView: View {
                                 ForEach(lib.playlists + lib.remote) { p in
                                     NavigationLink(value: p.id) {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            if let v = p.videos.first { Thumb(video: v).frame(width: 160).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
+                                            if let v = p.videos.first { Thumb(video: v).frame(width: 160, height: 90).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) } // fixed height: inside a NavigationLink the picture shrank to a small, unrounded strip
                                             else { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(YT.surface).frame(width: 160, height: 90) }
                                             Text(p.name).font(Pro.medium.font(13)).foregroundStyle(YT.primary).lineLimit(2).multilineTextAlignment(.leading).frame(width: 160, alignment: .leading)
                                             Text("영상 \(p.videos.count)개").font(Pro.medium.font(12)).foregroundStyle(YT.secondary)

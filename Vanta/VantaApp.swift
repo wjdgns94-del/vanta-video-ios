@@ -37,6 +37,16 @@ enum ShortsIcon {
     }
 }
 
+/// A named SF Symbol drawn into a plain template picture, so the tab bar cannot fill it by itself.
+enum TabIcon {
+    static func image(_ name: String) -> Image {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 21, weight: .regular)
+        let sym = UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(.black, renderingMode: .alwaysOriginal) ?? UIImage()
+        let img = UIGraphicsImageRenderer(size: sym.size).image { _ in sym.draw(at: .zero) }
+        return Image(uiImage: img.withRenderingMode(.alwaysTemplate))
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var player: PlayerStore
     @AppStorage("vanta.tab") private var tab = 0 // 0 home, 2 library (as before), 3 Shorts, 4 subscriptions; 1 = the old search tab: opens search; 5 = the + sheet (never stays selected)
@@ -103,13 +113,13 @@ struct RootView: View {
                 }
             } else {
                 TabView(selection: Binding(get: { shown }, set: { if $0 == 5 { creating = true } else { reselect($0); tab = $0 } })) {
-                    HomeView().tabItem { Label("홈", systemImage: shown == 0 ? "house.fill" : "house") }.tag(0)
+                    HomeView().tabItem { Label { Text("홈") } icon: { TabIcon.image(shown == 0 ? "house.fill" : "house") } }.tag(0)
                     ShortsTab().tabItem { Label { Text("Shorts") } icon: { ShortsIcon.image(filled: shown == 3) } }.tag(3)
-                    Color.clear.tabItem { Label("만들기", systemImage: "plus.circle") }.tag(5)
-                    SubscriptionsTab().tabItem { Label("구독", systemImage: shown == 4 ? "rectangle.stack.badge.play.fill" : "rectangle.stack.badge.play") }.tag(4)
-                    LibraryView().tabItem { Label("나", systemImage: shown == 2 ? "person.crop.circle.fill" : "person.crop.circle") }.tag(2)
+                    Color.clear.tabItem { Label { Text("만들기") } icon: { TabIcon.image("plus.circle") } }.tag(5)
+                    SubscriptionsTab().tabItem { Label { Text("구독") } icon: { TabIcon.image(shown == 4 ? "rectangle.stack.badge.play.fill" : "rectangle.stack.badge.play") } }.tag(4)
+                    LibraryView().tabItem { Label { Text("나") } icon: { TabIcon.image(shown == 2 ? "person.crop.circle.fill" : "person.crop.circle") } }.tag(2)
                 }
-                .environment(\.symbolVariants, .none) // iOS fills every tab icon by itself; only the chosen tab is filled, by name above
+                // the tab bar swaps every named SF Symbol for its filled form, so the icons are drawn as plain pictures: only the chosen tab is filled, by name above
                 .toolbarBackground(YT.bg, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
             }
         }
