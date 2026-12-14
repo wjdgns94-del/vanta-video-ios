@@ -15,10 +15,7 @@ struct PlayerLayer: View {
     @State private var shortAxis = 0        // Shorts: which way this drag was decided to go, so up/down and sideways are never mixed: 0 undecided, 1 vertical, 2 sideways
     @ObservedObject private var chCache = ChannelInfoCache.shared
     @State private var skipFx: SkipFx?           // double-tap skip: which side, how many seconds in a row
-    @State private var heartAt: CGPoint?         // Shorts: where the double-tap heart pops up
-    @State private var heartOn = false
-    @State private var likeTick = 0
-    @State private var tapIcon: String?          // Shorts: the play / pause mark that flashes after a tap
+    @State private var introOn = true            // the play button and scrubber show once per video (first ~3 s), never again
     @State private var fillZoom = false          // pinch out: the picture fills the screen (the bars are cropped), pinch in: back
     @State private var boosting = false          // touch and hold = 2x while the finger stays down
     @State private var preRate: Double = 1
@@ -85,10 +82,7 @@ struct PlayerLayer: View {
                         if player.adActive { adCover(small: t < 0.5) }
                         if player.path == .failed && t < 0.5 { ZStack { Color.black; Image(systemName: "exclamationmark.triangle").foregroundStyle(.white.opacity(0.7)) } }
                         if t > 0.999 { controls(landscape: landscape, short: short, safe: safe) }
-                        if let f = skipFx, full, !short { skipOverlay(f, vw: vw, vh: vh) }
                         if boosting, full { boostPill(top: landscape ? max(safe.top, 12) : 0) }
-                        if short, player.path != .failed, let p = heartAt { Image(systemName: "heart.fill").font(.system(size: 76)).foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8).scaleEffect(heartOn ? 1 : 0.4).opacity(heartOn ? 1 : 0).position(p).allowsHitTesting(false) }
-                        if short, player.path != .failed, let icon = tapIcon { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white).frame(width: 76, height: 76).background(.black.opacity(0.45), in: Circle()).transition(.opacity).allowsHitTesting(false) }
                     }
                     .frame(width: vw, height: vh)
                     .clipShape(Rectangle())
@@ -118,23 +112,20 @@ struct PlayerLayer: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             settingsOpen = true
         }
-        .task(id: player.current?.id) { // simulator screenshots: -vanta.fx N freezes a gesture state for the picture: 1 double-tap skip, 2 hold 2x, 3 pull to mini half way, 4 Short double-tap heart + pause mark, 6 mini bar pulled up
+        .task(id: player.current?.id) { // simulator screenshots: -vanta.fx N freezes a gesture state for the picture: 2 hold 2x, 3 pull to mini half way, 6 mini bar pulled up
             let fx = UserDefaults.standard.integer(forKey: "vanta.fx")
             guard fx > 0, player.current != nil else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            let b = UIScreen.main.bounds
             switch fx {
-            case 1: skipFx = SkipFx(side: 1, total: 30, stamp: Date())
             case 2: boosting = true
             case 3: drag = 260
-            case 4: heartAt = CGPoint(x: b.width / 2, y: b.height * 0.45); heartOn = true; tapIcon = "pause.fill"
             case 6: drag = -40
             default: break
             }
         }
         #endif
         .onChange(of: player.isPlaying) { _, _ in kick() }
-        .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it
+        .onChange(of: player.current) { _, _ in showControls = true; introOn = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it
         .onChange(of: player.current == nil) { _, gone in // the first video rises from the mini bar position (YouTube's open animation); closing resets it
             if gone { rise = false; fillZoom = false; stopBoost() }
             else if !rise { withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { rise = true } }
@@ -270,14 +261,14 @@ struct PlayerLayer: View {
 
     private func singleTap(full: Bool, short: Bool) {
         guard full else { player.expanded = true; return }
-        if short { toggleWithMark(); return }
+        if short { player.toggle(); return } // a Short: tap = pause / play, nothing drawn
         if let f = skipFx, Date().timeIntervalSince(f.stamp) < 0.9 { skipTap(f.side); return } // after a double tap, single taps keep skipping the same way (YouTube)
         toggleControls()
     }
 
     private func doubleTap(_ p: CGPoint, vw: CGFloat, short: Bool) {
         guard player.path != .failed else { return }
-        if short { likeByDoubleTap(p); return } // a Short: double tap = like
+        if short { likeByDoubleTap(); return } // a Short: double tap = like
         let x = p.x / max(vw, 1)
         if x < 0.4 { skipTap(-1) } else if x > 0.6 { skipTap(1) } else { player.toggle() }
     }
@@ -288,39 +279,11 @@ struct PlayerLayer: View {
         var total = 10
         if let f = skipFx, f.side == side, now.timeIntervalSince(f.stamp) < 1.0 { total = f.total + 10 }
         player.skip(Double(side * 10))
-        withAnimation(.easeOut(duration: 0.12)) { skipFx = SkipFx(side: side, total: total, stamp: now) }
-        Task { try? await Task.sleep(nanoseconds: 800_000_000); if skipFx?.stamp == now { withAnimation(.easeOut(duration: 0.2)) { skipFx = nil } } }
+        skipFx = SkipFx(side: side, total: total, stamp: now) // only bookkeeping for taps in a row; nothing is drawn
     }
 
-    private func likeByDoubleTap(_ p: CGPoint) {
+    private func likeByDoubleTap() {
         if let v = player.current, !lib.isLiked(v) { lib.toggleLiked(v) } // never un-likes: YouTube's double tap only adds
-        heartAt = p; heartOn = false; likeTick += 1
-        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5)) { heartOn = true }
-        let tick = likeTick
-        Task { try? await Task.sleep(nanoseconds: 650_000_000); if likeTick == tick { withAnimation(.easeOut(duration: 0.2)) { heartOn = false } } }
-    }
-
-    /// A Short: tap = pause / play, with the mark flashing in the middle.
-    private func toggleWithMark() {
-        guard player.path != .failed else { player.toggle(); return } // the retry still works, but no mark over the error text
-        let mark = player.isPlaying ? "pause.fill" : "play.fill"
-        player.toggle()
-        withAnimation(.easeOut(duration: 0.12)) { tapIcon = mark }
-        Task { try? await Task.sleep(nanoseconds: 600_000_000); withAnimation(.easeOut(duration: 0.25)) { tapIcon = nil } }
-    }
-
-    private func skipOverlay(_ f: SkipFx, vw: CGFloat, vh: CGFloat) -> some View {
-        let dx: CGFloat = f.side < 0 ? -1 : 1
-        return ZStack {
-            Ellipse().fill(Color.white.opacity(0.16)).frame(width: vw * 0.62, height: vh * 1.5).offset(x: dx * vw * 0.42)
-            VStack(spacing: 2) {
-                Image(systemName: f.side < 0 ? "backward.fill" : "forward.fill").font(.system(size: 20))
-                Text("\(f.total)초").font(Pro.semibold.font(14))
-            }
-            .foregroundStyle(.white).offset(x: dx * vw * 0.28)
-        }
-        .frame(width: vw, height: vh).allowsHitTesting(false).transition(.opacity)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: f.stamp)
     }
 
     private func boostPill(top: CGFloat) -> some View {
@@ -344,7 +307,7 @@ struct PlayerLayer: View {
     private func kick() {
         hideTask?.cancel()
         guard player.isPlaying, showControls else { return }
-        hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false } } }
+        hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false; introOn = false } } }
     }
 
     @ViewBuilder private func controls(landscape: Bool, short: Bool, safe: EdgeInsets) -> some View {
@@ -372,19 +335,17 @@ struct PlayerLayer: View {
                         }
                         .padding(.horizontal, 12).padding(.top, 8 + safeTop)
                         Spacer()
-                        HStack(spacing: 18) {
+                        if !short && introOn { HStack(spacing: 18) {
                             roundButton("backward.end.fill", size: 18, label: "이전") { player.previous() }
-                            roundButton("gobackward.10", size: 22, label: "10초 뒤로") { player.skip(-10) }
                             Button { player.toggle() } label: {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundStyle(.white)
                                     .frame(width: 68, height: 68).glassSurface(Circle(), interactive: true).contentTransition(.symbolEffect(.replace))
                             }
                             .buttonStyle(PressStyle()).accessibilityLabel(player.isPlaying ? "일시정지" : "재생")
-                            roundButton("goforward.10", size: 22, label: "10초 앞으로") { player.skip(10) }
                             roundButton("forward.end.fill", size: 18, label: "다음 영상") { player.next() }.opacity(player.hasNext ? 1 : 0.35).disabled(!player.hasNext)
-                        }
+                        } }
                         Spacer()
-                        Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom)
+                        if short || introOn { Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom) }
                     }
                     .transition(.opacity)
                 }
