@@ -117,7 +117,7 @@ private struct OneLine: ViewModifier {
 }
 /// A symbol that grows with the text size like the words next to it.
 private struct ScaledIcon: ViewModifier {
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 0
     let weight: Font.Weight
     init(_ size: CGFloat, _ weight: Font.Weight) { _size = ScaledMetric(wrappedValue: size, relativeTo: .body); self.weight = weight }
     func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)) }
