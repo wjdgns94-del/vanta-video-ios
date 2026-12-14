@@ -15,7 +15,6 @@ struct PlayerLayer: View {
     @State private var shortAxis = 0        // Shorts: which way this drag was decided to go, so up/down and sideways are never mixed: 0 undecided, 1 vertical, 2 sideways
     @ObservedObject private var chCache = ChannelInfoCache.shared
     @State private var skipFx: SkipFx?           // double-tap skip: which side, how many seconds in a row
-    @State private var introOn = true            // the play button and scrubber show once per video (first ~3 s), never again
     @State private var fillZoom = false          // pinch out: the picture fills the screen (the bars are cropped), pinch in: back
     @State private var boosting = false          // touch and hold = 2x while the finger stays down
     @State private var preRate: Double = 1
@@ -125,7 +124,7 @@ struct PlayerLayer: View {
         }
         #endif
         .onChange(of: player.isPlaying) { _, _ in kick() }
-        .onChange(of: player.current) { _, _ in showControls = true; introOn = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it
+        .onChange(of: player.current) { _, _ in showControls = true; channelSheet = nil; fillZoom = false; kick() } // a video picked inside the channel sheet must not stay hidden behind it
         .onChange(of: player.current == nil) { _, gone in // the first video rises from the mini bar position (YouTube's open animation); closing resets it
             if gone { rise = false; fillZoom = false; stopBoost() }
             else if !rise { withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { rise = true } }
@@ -307,7 +306,7 @@ struct PlayerLayer: View {
     private func kick() {
         hideTask?.cancel()
         guard player.isPlaying, showControls else { return }
-        hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false; introOn = false } } }
+        hideTask = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { showControls = false } } }
     }
 
     @ViewBuilder private func controls(landscape: Bool, short: Bool, safe: EdgeInsets) -> some View {
@@ -335,7 +334,7 @@ struct PlayerLayer: View {
                         }
                         .padding(.horizontal, 12).padding(.top, 8 + safeTop)
                         Spacer()
-                        if !short && introOn { HStack(spacing: 18) {
+                        if !short { HStack(spacing: 18) {
                             roundButton("backward.end.fill", size: 18, label: "이전") { player.previous() }
                             Button { player.toggle() } label: {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundStyle(.white)
@@ -345,7 +344,7 @@ struct PlayerLayer: View {
                             roundButton("forward.end.fill", size: 18, label: "다음 영상") { player.next() }.opacity(player.hasNext ? 1 : 0.35).disabled(!player.hasNext)
                         } }
                         Spacer()
-                        if short || introOn { Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom) }
+                        Scrubber(clock: player.clock).padding(.horizontal, 16).padding(.bottom, (landscape ? 18 : 8) + safeBottom)
                     }
                     .transition(.opacity)
                 }
