@@ -273,10 +273,39 @@ final class EmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
 }
 
 /// Shows whichever engine's web view is active. One container, so the web view can move between the full player and the mini bar.
+/// The taps on the picture are caught here by UIKit recognizers: SwiftUI's onTapGesture on a view that holds a web view stopped firing on iOS 26 (Apple FB19394663, "onTapGesture not triggered on Map views").
 struct VideoSurface: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> UIView { let v = UIView(); v.backgroundColor = .black; v.clipsToBounds = true; return v }
+    var allowsDouble = false                  // false (mini bar): a single tap acts at once instead of waiting to see if a second one follows
+    var onTap: () -> Void = {}
+    var onDoubleTap: (CGFloat) -> Void = { _ in } // x of the second tap as a fraction of the width
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var allowsDouble = false
+        var onTap: () -> Void = {}
+        var onDoubleTap: (CGFloat) -> Void = { _ in }
+        private var touchDown: TimeInterval = 0
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { touchDown = touch.timestamp; return true }
+        private var held: Bool { ProcessInfo.processInfo.systemUptime - touchDown > 0.45 } // a touch-and-hold (2x speed) is not a tap
+        @objc func single(_ g: UITapGestureRecognizer) { if !held { onTap() } }
+        @objc func double(_ g: UITapGestureRecognizer) {
+            guard let v = g.view, !held else { return }
+            onDoubleTap(g.location(in: v).x / max(v.bounds.width, 1))
+        }
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 ? allowsDouble : true }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true } // the pull / hold / pinch gestures of the page keep working
+    }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(); v.backgroundColor = .black; v.clipsToBounds = true
+        let c = context.coordinator
+        let double = UITapGestureRecognizer(target: c, action: #selector(Coordinator.double)); double.numberOfTapsRequired = 2; double.delegate = c
+        let single = UITapGestureRecognizer(target: c, action: #selector(Coordinator.single)); single.delegate = c
+        single.require(toFail: double)
+        v.addGestureRecognizer(double); v.addGestureRecognizer(single)
+        return v
+    }
     func updateUIView(_ c: UIView, context: Context) {
+        context.coordinator.allowsDouble = allowsDouble; context.coordinator.onTap = onTap; context.coordinator.onDoubleTap = onDoubleTap
         guard webView.superview !== c else { return }
         c.subviews.forEach { $0.removeFromSuperview() }
         webView.frame = c.bounds

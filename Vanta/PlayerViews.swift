@@ -73,7 +73,7 @@ struct PlayerLayer: View {
                         ShortThumb(video: n).frame(width: W, height: H).offset(x: dragX, y: (drag < 0 ? H : -H) + drag)
                     }
                     ZStack {
-                        VideoSurface(webView: player.activeView).scaleEffect(fillZoom && full ? Self.fillScale(vw, vh) : 1)
+                        VideoSurface(webView: player.activeView, allowsDouble: full, onTap: { singleTap(full: full, short: short) }, onDoubleTap: { doubleTap($0, short: short) }).scaleEffect(fillZoom && full ? Self.fillScale(vw, vh) : 1)
                         if short, player.isLoading, !player.isPlaying, player.path != .failed, let v = player.current { ShortThumb(video: v) } // same picture that slid in, until the video starts
                         #if DEBUG
                         if player.demoStill, let v = player.current { Thumb(video: v, hq: true).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
@@ -90,8 +90,6 @@ struct PlayerLayer: View {
                     .gesture(pull(full: full, short: short, landscape: landscape, W: W, H: H, travel: travel))
                     .simultaneousGesture(holdGesture, including: full && !short ? .all : .none)
                     .simultaneousGesture(MagnifyGesture().onEnded { v in pinched(v.magnification) }, including: full && !short ? .all : .none)
-                    .gesture(SpatialTapGesture(count: 2).onEnded { v in doubleTap(v.location, vw: vw, short: short) }, including: full ? .all : .none)
-                    .onTapGesture { singleTap(full: full, short: short) }
                     .onChange(of: holding) { _, on in if on { startBoost() } else { stopBoost() } }
                     if t < 0.999 { miniBar(x: safe.leading + 104 + 12, y: miniY, h: 58.5, W: W, pull: pull(full: full, short: short, landscape: landscape, W: W, H: H, travel: travel)).opacity(miniFade).allowsHitTesting(t < 0.2) }
                 }
@@ -265,10 +263,10 @@ struct PlayerLayer: View {
         toggleControls()
     }
 
-    private func doubleTap(_ p: CGPoint, vw: CGFloat, short: Bool) {
+    /// x = where the second tap landed, 0 (left edge) to 1 (right edge).
+    private func doubleTap(_ x: CGFloat, short: Bool) {
         guard player.path != .failed else { return }
         if short { likeByDoubleTap(); return } // a Short: double tap = like
-        let x = p.x / max(vw, 1)
         if x < 0.4 { skipTap(-1) } else if x > 0.6 { skipTap(1) } else { player.toggle() }
     }
 
