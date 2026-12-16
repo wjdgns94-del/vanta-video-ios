@@ -25,7 +25,7 @@
   var AD = '.ad-showing,.ad-interrupting';
   var SKIP = '.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button';
   var userPaused = false, lastS = -1, muted = false, waited = 0, ended = false, reported = false, stuck = 0, lastT = -1;
-  var inAd = false, adMs = 0, leakSent = false;
+  var inAd = false, adMs = 0, leakSent = false, lastAd = 0;
 
   function vid() { return document.querySelector('video'); }
   // The style above hides every element, and innerText skips hidden ones: switch it off for this one synchronous read (no paint in between).
@@ -101,6 +101,8 @@
   function state(x) { if (x !== lastS) { lastS = x; post({ e: 'state', v: x }); } }
   // Stop YouTube's own autoplay-next: tell the app, then leave the page.
   document.addEventListener('ended', function (e) {
+    // Our own ad skip seeks the ad to its end, which fires 'ended' too: that is not the end of the video the user is watching.
+    if (inAd || Date.now() - lastAd < 3000 || document.querySelector(AD)) return;
     if (e.target && e.target.tagName === 'VIDEO' && !ended) { ended = true; state(0); location.href = 'about:blank'; }
   }, true);
 
@@ -114,7 +116,7 @@
     if (metaTries >= 0 && ++metaTries < 40) { if (meta()) metaTries = -1; }
     if (document.querySelector(AD)) {
       if (!inAd) { inAd = true; adMs = 0; leakSent = false; post({ e: 'ad', v: 1 }); post({ e: 'sig', k: 'ad_seen' }); }
-      adMs += 300;
+      adMs += 300; lastAd = Date.now();
       var b = document.querySelector(SKIP);
       if (b) b.click();
       v.muted = true; muted = true;
